@@ -1,0 +1,4 @@
+/**:
+  collision_checker:
+    ros__parameters:
+      move_group_name: ${var robot_name}
