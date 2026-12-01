@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://wiki.ros.org/xacro" name="b_bot_base_scene" >
 
-  <xacro:arg name="scene"	default=""/>
   <xacro:arg name="sim"		default="false"/>
+  <xacro:arg name="scene"	default="kitting"/>
 
   <!-- location of robot arms -->
   <xacro:property name="b_bot_x"	value="0"/>
@@ -68,9 +68,16 @@
   </xacro:table>
 
   <!-- tool holders -->
-  <xacro:property name="screw_tool_m3_holder_y"	value="0.75"/>
-  <xacro:property name="screw_tool_m4_holder_y"	value="0.85"/>
-  <xacro:property name="suction_tool_holder_y"	value="0.95"/>
+  <xacro:property name="precision_tool_holder_y"	value="0.60"/>
+  <xacro:property name="screw_tool_m3_holder_y"		value="0.70"/>
+  <xacro:property name="screw_tool_m4_holder_y"		value="0.80"/>
+  <xacro:property name="suction_tool_holder_y"		value="0.90"/>
+  <xacro:include filename="$(find aist_description
+			   )/objects/urdf/precision_tool_holder.urdf.xacro"/>
+  <xacro:precision_tool_holder prefix="precision_tool_holder_"
+			   parent="cage_tool_bar">
+    <origin xyz="0 ${precision_tool_holder_y} ${cage_t}" rpy="0 0 0"/>
+  </xacro:precision_tool_holder>
   <xacro:include filename="$(find aist_description
 			   )/objects/urdf/screw_tool_holder.urdf.xacro"/>
   <xacro:screw_tool_holder prefix="screw_tool_m3_holder_"
@@ -129,15 +136,15 @@
 
   <!-- Add RealSense cameras -->
   <xacro:include filename="$(find aist_description
-			   )/objects/urdf/sr305_mount_2f85.urdf.xacro"/>
-  <xacro:sr305_mount_2f85 prefix="b_bot_"
-			  parent="b_bot_gripper_coupling_flange_link"/>
+			   )/objects/urdf/d435_mount_2f85.urdf.xacro"/>
+  <xacro:d435_mount_2f85 prefix="b_bot_"
+			 parent="b_bot_gripper_coupling_flange_link"/>
   <xacro:include filename="$(find aist_description
-			   )/devices/urdf/_sr305.urdf.xacro"/>
-  <xacro:sensor_sr305 name="b_bot_camera" parent="b_bot_camera_mount_flange"
-		      use_nominal_extrinsics="$(arg sim)">
+			   )/devices/urdf/_d435.urdf.xacro"/>
+  <xacro:sensor_d435 name="b_bot_camera" parent="b_bot_camera_mount_flange"
+		     use_nominal_extrinsics="$(arg sim)">
     <origin xyz="0 0 0" rpy="0 0 0"/>
-  </xacro:sensor_sr305>
+  </xacro:sensor_d435>
 
   <!-- Add camera optical links from camera calibrations -->
   <xacro:unless value="$(arg sim)">
@@ -186,15 +193,15 @@
 	<parameters>/tmp/b_bot_controllers.yaml</parameters>
 	<ros>
 	  <namespace>b_bot</namespace>
-	  <!-- <remapping>robot_description:=/robot_description</remapping> -->
+	  <remapping>joint_states:=/joint_states</remapping>
 	</ros>
       </plugin>
 
       <!-- Launch controller manager for grippers -->
-      <!-- <plugin filename="gz_ros2_control-system" -->
-      <!-- 	      name="gz_ros2_control::GazeboSimROS2ControlPlugin"> -->
-      <!-- 	<parameters>/tmp/b_bot_gripper_controllers.yaml</parameters> -->
-      <!-- </plugin> -->
+      <plugin filename="gz_ros2_control-system"
+	      name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+	<parameters>/tmp/b_bot_gripper_controllers.yaml</parameters>
+      </plugin>
 
       <!-- Simulate cameras -->
       <!-- <plugin filename="gz-sim-sensors-system" -->

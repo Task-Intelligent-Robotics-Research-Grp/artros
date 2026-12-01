@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.20)
 project(aist_handeye_calibration)
 
 if(NOT CMAKE_C_STANDARD)
@@ -17,6 +17,7 @@ endif()
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
 
+find_package(Eigen3 REQUIRED)
 find_package(PkgConfig)
 pkg_check_modules(YAML-CPP REQUIRED yaml-cpp)
 
@@ -38,9 +39,9 @@ ament_auto_add_executable(
     src/test_calibrator.cpp
 )
 
-ament_target_dependencies(
+target_link_libraries(
   test_calibrator
-    YAML-CPP
+    ${YAML-CPP_LIBRARIES}
 )
 
 ########################
@@ -48,12 +49,12 @@ ament_target_dependencies(
 ########################
 ament_python_install_package(${PROJECT_NAME})
 
-install(
-  PROGRAMS
-    scripts/run_calibration.py
-  DESTINATION
-    lib/${PROJECT_NAME}
-)
+# install(
+#   PROGRAMS
+#     scripts/run_calibration.py
+#   DESTINATION
+#     lib/${PROJECT_NAME}
+# )
 
 ##########
 #  Test  #

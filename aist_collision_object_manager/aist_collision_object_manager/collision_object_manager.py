@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-#
 # Software License Agreement (BSD License)
 #
 # Copyright (c) 2021, National Institute of Advanced Industrial Science and Technology (AIST)
@@ -35,165 +33,186 @@
 #
 # Author: Toshio Ueshiba
 #
-import os, sys, yaml, copy, rclpy, threading
+import rclpy, yaml, threading
 import numpy as np
 import tf_transformations as tfs
 import pyassimp
 
-from collections                   import namedtuple
-from rclpy.node                    import Node
-from rclpy.executors               import MultiThreadedExecutor
-from rclpy.callback_groups         import MutuallyExclusiveCallbackGroup
-from rclpy.duration                import Duration
-from rclpy.time                    import Time
-from tf2_ros.buffer                import Buffer
-from tf2_ros.transform_listener    import TransformListener
-from tf2_ros.transform_broadcaster import TransformBroadcaster
-from rcl_interfaces.msg            import ParameterDescriptor, ParameterType
-from std_msgs.msg                  import Header, ColorRGBA
-from geometry_msgs.msg             import (Point, Vector3, Quaternion, Pose,
-                                           Transform, TransformStamped,
-                                           PoseStamped)
-from shape_msgs.msg                import (Mesh, MeshTriangle, Plane,
-                                           SolidPrimitive)
-from visualization_msgs.msg        import Marker, MarkerArray
-from aist_msgs.srv                 import (ManageCollisionObject,
-                                           GetCollisionObject)
-from aist_msgs.msg                 import (CollisionObjectInfo, LinkGeometry,
-                                           Material)
-from moveit_msgs.msg               import (CollisionObject,
-                                           AttachedCollisionObject,
-                                           PlanningSceneComponents,
-                                           PlanningScene)
-from moveit_msgs.srv               import GetPlanningScene
-from moveit_commander              import planning_scene_interface as psi
-from aist_utility.fileio           import filepath_from_url
+from rclpy.node                 import Node
+from rclpy.callback_groups      import MutuallyExclusiveCallbackGroup
+from rclpy.duration             import Duration
+from rclpy.time                 import Time
+from rclpy.parameter            import Parameter
+from std_msgs.msg               import Header, ColorRGBA
+from geometry_msgs.msg          import (Point, Vector3, Quaternion, Pose,
+                                        PoseStamped, TransformStamped)
+from shape_msgs.msg             import (Mesh, MeshTriangle, Plane,
+                                        SolidPrimitive)
+from visualization_msgs.msg     import Marker, MarkerArray
+from aist_msgs.srv              import GetCollisionObject
+from aist_msgs.msg              import LinkGeometry, Material
+from moveit_msgs.msg            import (CollisionObject,
+                                        AttachedCollisionObject,
+                                        PlanningSceneComponents, PlanningScene)
+from moveit_msgs.srv            import GetPlanningScene
+from moveit_commander           import planning_scene_interface as psi
+from aist_utility.fileio        import filepath_from_url
+from aist_utility.geometry_msgs import (pose_matrix, pose_from_matrix,
+                                        transform_matrix,
+                                        transform_from_matrix,
+                                        pose_from_transform,
+                                        transform_from_pose,
+                                        format_pose)
+from typing                     import List, Dict, Tuple, Optional
 
-#########################################################################
-#  local functions                                                      #
-#########################################################################
-def _decompose_link_name(link_name):
+#************************************************************************
+#  global functions                                                     *
+#************************************************************************
+def decompose_link_name(link_name: str)-> Tuple[str, str]:
+    """ Decompose the given link name into object_id and subframe.
+
+    Args:
+      link_name: name of the link
+
+    Returns:
+      A tuple of object ID and subframe name of the collision object,
+      if `link_name` is a fullname of subframe of any collision object.
+      A tuple ('', `link_name`), otherwise.
+
+    Examples:
+      * 'panel_bearing/base_link` => ('panel_bearing', 'base_link')
+      * 'a_bot_gripper_tip_link'  => ('', 'a_bot_gripper_tip_link')
+    """
     tokens = link_name.rsplit('/', 1)
     return tokens if len(tokens) == 2 else ('', link_name)
 
-def _get_base_link(frame_id):
-    parent_id, _ = _decompose_link_name(frame_id)
-    return frame_id if parent_id == '' else parent_id + '/base_link'
+def get_base_link(link_name: str)-> str:
+    """ Convert the given link name to the fullname of the base subframe.
 
-def _vector3_from_xyz(xyz):
-    return Vector3(x=xyz[0], y=xyz[1], z=xyz[2])
+    Args:
+      link_name: name of the link
 
-def _color_from_rgba(rgba):
-    return ColorRGBA(r=rgba[0], g=rgba[1], b=rgba[2], a=rgba[3])
+    Returns:
+      A tuple of object ID and subframe name of the collision object,
+      if `link_name` is a fullname of subframe of any collision object.
+      A tuple ('', `link_name`), otherwise.
 
-def _pose_from_xyzrpy(xyzrpy):
-    q = tfs.quaternion_from_euler(*np.radians(xyzrpy[3:6]))
-    return Pose(position=Point(x=xyzrpy[0], y=xyzrpy[1], z=xyzrpy[2]),
-                orientation=Quaternion(x=q[0], y=q[1], z=q[2], w=q[3]))
+    Examples:
+      * 'panel_bearing/base_screw_hole_1` => 'panel_bearing/base_link'
+      * 'a_bot_gripper_tip_link' => 'a_bot_gripper_tip_link'
+    """
+    object_id, _ = decompose_link_name(link_name)
+    return link_name if object_id == '' else object_id + '/base_link'
 
-def _pose_matrix(pose):
-    return tfs.translation_matrix((pose.position.x,
-                                   pose.position.y,
-                                   pose.position.z)) \
-         @ tfs.quaternion_matrix((pose.orientation.x, pose.orientation.y,
-                                  pose.orientation.z, pose.orientation.w))
-
-def _pose_from_matrix(T):
-    t = tfs.translation_from_matrix(T)
-    q = tfs.quaternion_from_matrix(T)
-    return Pose(position=Point(x=t[0], y=t[1], z=t[2]),
-                orientation=Quaternion(x=q[0], y=q[1], z=q[2], w=q[3]))
-
-def _transform_matrix(transform):
-    return _pose_matrix(_pose_from_transform(transform))
-
-def _transform_from_matrix(T):
-    return _transform_from_pose(_pose_from_matrix(T))
-
-def _pose_from_transform(transform):
-    return Pose(position=Point(x=transform.translation.x,
-                               y=transform.translation.y,
-                               z=transform.translation.z),
-                orientation=Quaternion(x=transform.rotation.x,
-                                       y=transform.rotation.y,
-                                       z=transform.rotation.z,
-                                       w=transform.rotation.w))
-
-def _transform_from_pose(pose):
-    return Transform(translation=Vector3(x=pose.position.x,
-                                         y=pose.position.y,
-                                         z=pose.position.z),
-                     rotation=Quaternion(x=pose.orientation.x,
-                                         y=pose.orientation.y,
-                                         z=pose.orientation.z,
-                                         w=pose.orientation.w))
-
-#########################################################################
-#  class CollisionObjectManager                                         #
-#########################################################################
-class CollisionObjectManager(Node):
-    """Python interface for managing collision objects
-
-    - Maintain tree structure of collision objects
-    - Service server for responding to requests for mesh resource
-    - Service server for responding to requests for managing collision objects
-    - Publish subframes of collision objects to TF
-    - Publish shape of collision objects to topic '~collision_marker'
-      as visual markers
+#************************************************************************
+#  class CollisionObjectManager                                         *
+#************************************************************************
+class CollisionObjectManager(object):
+    """ Python interface for managing collision objects.
+    * Provide methods for manipulating collision objects.
+    * Maintain tree structure of collision objects.
+    * Service server for responding to requests for mesh resource.
+    * Publish subframes of collision objects to TF.
+    * Publish shape of collision objects to topic 'collision_marker'
+      as visual markers.
     """
 
-    ObjectProperties = namedtuple('ObjectProperties',
-                                  ['primitives', 'primitive_poses',
-                                   'visual_mesh_urls', 'visual_mesh_poses',
-                                   'visual_mesh_scales', 'visual_mesh_colors',
-                                   'collision_mesh_urls',
-                                   'collision_mesh_poses',
-                                   'collision_mesh_scales', 'collision_meshes',
-                                   'subframe_names', 'subframe_poses'])
+    class ObjectProperties(object):
+        def __init__(self):
+            super().__init__()
+
+            self.primitives            = []
+            self.primitive_poses       = []
+            self.visual_mesh_urls      = []
+            self.visual_mesh_poses     = []
+            self.visual_mesh_scales    = []
+            self.visual_mesh_colors    = []
+            self.collision_mesh_urls   = []
+            self.collision_mesh_poses  = []
+            self.collision_mesh_scales = []
+            self.collision_meshes      = []
+            self.subframe_names = ['base_link']
+            self.subframe_poses = [Pose(position=Point(x=0.0, y=0.0, z=0.0),
+                                        orientation=Quaternion(x=0.0, y=0.0,
+                                                               z=0.0, w=1.0))]
+
     class InstanceProperties(object):
         def __init__(self, type):
+            super().__init__()
+
             self.type                = type
             self.subframe_transforms = []
             self.markers             = []
 
         @property
+        def base_link_transform(self):
+            return self.subframe_transforms[0]
+
+        @base_link_transform.setter
+        def base_link_transform(self, base_link_transform):
+            self.subframe_transforms[0] = base_link_transform
+
+        @property
         def parent_link(self):
-            return self.subframe_transforms[0].header.frame_id
+            return self.base_link_transform.header.frame_id
 
-    def __init__(self, name):
-        """Initialize collision object manager
-
-        - Load object properties from parameter '~object_properties'
-          for each type
-        - Setup marker publisher '~collision_marker' as well as services
-          '~get_collision_object' and '~manage_collision_object'
+    class CollisionObjectInfo(object):
+        """ Infomation on attached/non-attached collision object.
         """
-        super().__init__(name)
+        def __init__(self, com, object_id: str):
+            super().__init__()
 
-        def ns_join(ns, name):
-            return '/'.join([ns, name]) if ns else name
+            self.object_id = object_id
+            co = com.find_collision_object(object_id)
+            if co:
+                self.attach_link = ''
+                self.touch_links = []
+            else:
+                aco = com.find_attached_collision_object(object_id)
+                if aco is None:
+                    raise RuntimeError('unknown object_id[%s]' % object_id)
+                self.attach_link = aco.link_name
+                self.touch_links = aco.touch_links
+                co = aco.object
+            self.pose        = PoseStamped(header=co.header, pose=co.pose)
+            self.object_type = com._instance_props_dict[object_id].type
+            self.parent_link = com._get_parent_link(object_id)
+            self.acm_allowed = com._get_acm_allowed_entries(object_id)
 
-        PRIMITIVES   = {'BOX':      SolidPrimitive.BOX,
-                        'SPHERE':   SolidPrimitive.SPHERE,
-                        'CYLINDER': SolidPrimitive.CYLINDER,
-                        'CONE':     SolidPrimitive.CONE}
-        STR_ARY_DESC = ParameterDescriptor(
-                           type=ParameterType.PARAMETER_STRING_ARRAY)
-        self._psi = None
+    def __init__(self, node: Node):
+        """ Create collision object manager.
+        * Load object properties from parameter 'object_properties'
+          for each type.
+        * Setup marker publisher 'collision_marker' and service
+          'get_collision_object'.
+        """
+        def _pose_from_xyzrpy(xyzrpy):
+            q = tfs.quaternion_from_euler(*np.radians(xyzrpy[3:6]))
+            return Pose(position=Point(x=xyzrpy[0], y=xyzrpy[1], z=xyzrpy[2]),
+                        orientation=Quaternion(x=q[0], y=q[1], z=q[2], w=q[3]))
+
+        def _vector3_from_xyz(xyz):
+            return Vector3(x=xyz[0], y=xyz[1], z=xyz[2])
+
+        def _color_from_rgba(rgba):
+            return ColorRGBA(r=rgba[0], g=rgba[1], b=rgba[2], a=rgba[3])
+
+        PRIMITIVES = {'BOX':      SolidPrimitive.BOX,
+                      'SPHERE':   SolidPrimitive.SPHERE,
+                      'CYLINDER': SolidPrimitive.CYLINDER,
+                      'CONE':     SolidPrimitive.CONE}
+
+        super().__init__()
+        self._node = node
 
         # Create a dictionary of object properties loaded from database.
         self._obj_props_dict = {}
         for type, props in self._load_databases(
-                               self.declare_parameter('object_properties_urls',
-                                                      ['']).value).items():
-            obj_props = CollisionObjectManager.ObjectProperties(
-                            [], [],          # collision primitives
-                            [], [], [], [],  # visual mesh properties
-                            [], [], [], [],  # collision mesh properties
-                            ['base_link'],   # subframe names
-                            [Pose(position=Point(x=0.0, y=0.0, z=0.0),
-                                  orientation=Quaternion(x=0.0, y=0.0,
-                                                         z=0.0, w=1.0))])
+                               node.declare_parameter(
+                                   'collision_object_manager.object_properties_urls',
+                                   ['']).value).items():
+            obj_props = CollisionObjectManager.ObjectProperties()
+
             for primitive in props.get('primitives', []):
                 obj_props.primitives.append(
                     SolidPrimitive(type=PRIMITIVES[primitive['type']],
@@ -226,254 +245,123 @@ class CollisionObjectManager(Node):
                     self._load_mesh(mesh['url'], mesh['scale']))
 
             self._obj_props_dict[type] = obj_props
-            self.get_logger().info('loaded properties of type[%s]' % type)
-
-        ns = self.declare_parameter('namespace', '').value
+            self.logger.info('loaded properties of type[%s]' % type)
 
         # Create an instance of PlanningSceneInterface.
-        self._psi = psi.PlanningSceneInterface(self, ns,
-                                               self.declare_parameter(
-                                                   'synchronous', True).value)
+        self._psi = psi.PlanningSceneInterface(
+                        self, '',
+                        node.declare_parameter(
+                            'collision_object_manager.synchronous', True) \
+                       .value)
 
         # Create a client of GetPlanningScene service.
-        self._get_planning_scene_cbg = MutuallyExclusiveCallbackGroup()
         self._get_planning_scene \
-            = self.create_client(GetPlanningScene,
-                                 ns_join(ns, 'get_planning_scene'),
-                                 callback_group=self._get_planning_scene_cbg)
+            = node.create_client(
+                  GetPlanningScene, 'get_planning_scene',
+                  callback_group=MutuallyExclusiveCallbackGroup())
         if not self._get_planning_scene.wait_for_service(timeout_sec=5.0):
             raise RuntimeError('failed to establish connection to the service[get_planning_scene]')
 
-        self._instance_props_dict   = {}
-        self._touch_links           = self._load_databases(
-                                          self.declare_parameter(
-                                              'touch_links_urls', ['']).value)
-        self._marker_id_min         = 0
-        self._marker_id_lists       = {}
-        self._marker_pub            = self.create_publisher(
-                                          MarkerArray, '~/collision_marker',
-                                          10)
-        self._tf2_buffer            = Buffer()
-        self._tf2_listener          = TransformListener(self._tf2_buffer, self)
-        self._broadcaster           = TransformBroadcaster(self)
-        self._lock                  = threading.Lock()
-        self._timer_cbg             = MutuallyExclusiveCallbackGroup()
-        self._timer                 = self.create_timer(
-                                          0.1, self._subframes_and_markers_cb,
-                                          self._timer_cbg)
+        self._instance_props_dict = {}
+        self._instance_props_lock = threading.Lock()
+        self._touch_links         = self._load_databases(
+                                        node.declare_parameter(
+                                            'collision_object_manager.touch_links_urls',
+                                            ['']).value)
+        self._marker_id_min       = 0
+        self._marker_id_lists     = {}
+        self._marker_pub          = node.create_publisher(MarkerArray,
+                                                          'collision_marker',
+                                                          1)
+        self._timer               = node.create_timer(
+                                        node.declare_parameter(
+                                            'collision_object_manager.period',
+                                            0.1).value,
+                                        self._subframes_and_markers_cb,
+                                        MutuallyExclusiveCallbackGroup())
+        self._service_cbg         = MutuallyExclusiveCallbackGroup()
         self._get_collision_object \
-            = self.create_service(GetCollisionObject, '~/get_collision_object',
-                                  self._get_collision_object_cb)
-        self._manage_collision_object_cbg = MutuallyExclusiveCallbackGroup()
-        self._manage_collision_object \
-            = self.create_service(
-                  ManageCollisionObject, '~/manage_collision_object',
-                  self._manage_collision_object_cb,
-                  callback_group=self._manage_collision_object_cbg)
+            = node.create_service(GetCollisionObject, 'get_collision_object',
+                                  self._get_collision_object_cb,
+                                  callback_group=self._service_cbg)
 
-    #
-    # File loaders
-    #
-    def _load_databases(self, urls):
-        databases = {}
-        for url in urls:
-            with open(filepath_from_url(url), 'r') as f:
-                databases |= yaml.safe_load(f)
-        return databases
+    @property
+    def node(self)-> Node:
+        return self._node
 
-    def _load_mesh(self, url, scale=(0.001, 0.001, 0.001)):
-        with pyassimp.load(filepath_from_url(url)) as scene:
-            if not scene.meshes or len(scene.meshes) == 0:
-                raise RuntimeError("no meshes in the file")
-            if len(scene.meshes[0].faces) == 0:
-                raise RuntimeError("no faces in the mesh")
+    @property
+    def logger(self):
+        return self.node.get_logger()
 
-            mesh = Mesh()
-            first_face = scene.meshes[0].faces[0]
-            if hasattr(first_face, '__len__'):
-                for face in scene.meshes[0].faces:
-                    if len(face) == 3:
-                        triangle = MeshTriangle()
-                        triangle.vertex_indices = [face[0], face[1], face[2]]
-                        mesh.triangles.append(triangle)
-            elif hasattr(first_face, 'indices'):
-                for face in scene.meshes[0].faces:
-                    if len(face.indices) == 3:
-                        triangle = MeshTriangle()
-                        triangle.vertex_indices = [face.indices[0],
-                                                   face.indices[1],
-                                                   face.indices[2]]
-                        mesh.triangles.append(triangle)
-            else:
-                raise RuntimeError("unable to build triangles from mesh due to mesh object structure")
-        for vertex in scene.meshes[0].vertices:
-            mesh.vertices.append(Point(x=vertex[0]*scale[0],
-                                       y=vertex[1]*scale[1],
-                                       z=vertex[2]*scale[2]))
-        return mesh
+    @property
+    def collision_objects(self)-> dict:
+        """ Get all non-attached collision objects.
 
-    #
-    # Callbacks
-    #
-    def _subframes_and_markers_cb(self):
-        """Timer callback
-
-        Publish subframes and visual markers periodically
+        Returns:
+          Dictionary with object IDs as keys and objects as values.
         """
-        with self._lock:
-            for instance_props in self._instance_props_dict.values():
-                for subframe_transform in instance_props.subframe_transforms:
-                    subframe_transform.header.stamp \
-                        = self.get_clock().now().to_msg()
-                    self._broadcaster.sendTransform(subframe_transform)
-                self._marker_pub.publish(
-                    MarkerArray(markers=instance_props.markers))
+        return self._psi.get_objects()
 
-    def _get_collision_object_cb(self, req, res):
-        """Service callback for GetCollisionObject
+    @property
+    def attached_collision_objects(self)-> dict:
+        """ Get all attached collision objects.
 
-        Send response with binary mesh data according to the requested URL
-        of mesh resource
+        Returns:
+          Dictionary with object IDs as keys and objects as values.
         """
-        self.get_logger().info(
-            'received GetCollisionObject service request[object_type=%s]'
-            % req.object_type)
-
-        obj_props = self._obj_props_dict.get(req.object_type)
-        if not obj_props:
-            self.get_logger().error('Unknown obejct type[%s]'
-                                    % req.object_type)
-            return
-
-        try:
-            res.visual_array = [self._create_link_geometry(mesh_url, mesh_pose,
-                                                           mesh_scale)
-                                for mesh_url, mesh_pose, mesh_scale
-                                in zip(obj_props.visual_mesh_urls,
-                                       obj_props.visual_mesh_poses,
-                                       obj_props.visual_mesh_scales)]
-            if not obj_props.primitives:
-                res.collision_array = [self._create_link_geometry(mesh_url,
-                                                                  mesh_pose,
-                                                                  mesh_scale)
-                                       for mesh_url, mesh_pose, mesh_scale
-                                       in zip(obj_props.collision_mesh_urls,
-                                              obj_props.collision_mesh_poses,
-                                              obj_props.collision_mesh_scales)]
-            else:
-                res.collision_array = [self._create_link_primitive(
-                                           primitive, primitive_pose)
-                                       for primitive, primitive_pose
-                                       in zip(obj_props.primitives,
-                                              obj_props.primitive_poses)]
-            res.material_array = [self._create_material(mesh_color)
-                                  for mesh_color
-                                  in obj_props.visual_mesh_colors]
-        except Exception as e:
-            self.get_logger().error('_get_collision_object_cb(): %s' % e)
-
-        self.get_logger().info(
-            'returned GetCollisionObject service response[object_type=%s]'
-            % req.object_type)
-
-        return res
-
-    def _manage_collision_object_cb(self, req, res):
-        """Service callback for ManageCollisionObject
-
-        Execute various operations on collision objects requested by clients
-        """
-        self.get_logger().info(
-            'received ManageCollisionObject service request[op=%d]' % req.op)
-
-        res.success = True
-
-        try:
-            if req.op == ManageCollisionObject.Request.CREATE_OBJECT:
-                self._create_object(req.object_type, req.object_id,
-                                    req.frame_id, req.pose, req.subframe)
-            elif req.op == ManageCollisionObject.Request.REMOVE_OBJECT:
-                self._remove_object(req.object_id, req.frame_id)
-            elif req.op == ManageCollisionObject.Request.ATTACH_OBJECT:
-                res.info = self._get_object_info(req.object_id)
-                self._attach_object(req.object_id, req.frame_id, req.leaf_id)
-            elif req.op == ManageCollisionObject.Request.DETACH_OBJECT:
-                res.info = self._get_object_info(req.object_id)
-                self._detach_object(req.object_id, req.frame_id, req.leaf_id)
-            elif req.op == ManageCollisionObject.Request.MOVE_OBJECT:
-                res.info = self._get_object_info(req.object_id)
-                self._move_object(req.object_id,
-                                  req.frame_id, req.pose, req.subframe)
-            elif req.op == ManageCollisionObject.Request.APPEND_TOUCH_LINKS:
-                self._append_or_remove_touch_links(req.object_id,
-                                                   req.frame_id, True)
-            elif req.op == ManageCollisionObject.Request.REMOVE_TOUCH_LINKS:
-                self._append_or_remove_touch_links(req.object_id,
-                                                   req.frame_id, False)
-            elif req.op == ManageCollisionObject.Request.RESET_TOUCH_LINKS:
-                self._reset_touch_links()
-            elif req.op == ManageCollisionObject.Request.GET_OBJECT_INFO:
-                res.info = self._get_object_info(req.object_id)
-            elif req.op == ManageCollisionObject.Request \
-                          .GET_ATTACHED_CHILD_OBJECT_INFO:
-                res.info = self._get_attached_child_object_info(req.frame_id)
-            elif req.op == ManageCollisionObject.Request.ALLOW_COLLISION:
-                self._set_collision_allowed(req.object_id, req.frame_id, True)
-            elif req.op == ManageCollisionObject.Request.DISALLOW_COLLISION:
-                self._set_collision_allowed(req.object_id, req.frame_id, False)
-            else:
-                raise RuntimeError('unknown operation[%d]' % req.op)
-        except Exception as e:
-            self.get_logger().error('%s' % e)
-            res.success = False
-
-        self.get_logger().info(
-            'returned ManageCollisionObject service response[op=%d]' % req.op)
-
-        return res
+        return self._psi.get_attached_objects()
 
     #
     # Operations
     #
-    def _create_object(self, object_type, object_id, frame_id, pose, subframe):
-        """Create a new collision object
-
+    def create_object(self, object_type: str, pose: PoseStamped,
+                      subframe: str='base_link', object_id: str='')-> bool:
+        """ Create a new collision object.
         The created new collision object is not attached to any links
-        and its pose is specified as that of subframe of the object
-        with respect to the 'frame_id'.
+        and its pose is specified as that of subframe.
 
         Args:
-          object_type (str): type of object to be created
-          object_id   (str): unique ID of object to identification
-          frame_id    (str): reference frame for specifying pose of the object
-          pose (geometry_msgs/Pose): pose of 'subframe' w.r.t. 'frame_id'
-          subframe    (str): subframe name with which the pose of the object
-                             is specified
+          object_type: Type of the object to be created.
+          pose:        Pose of `subframe` of the created object.
+          subframe:    ID of subframe with which the pose of the object
+                       is specified.
+          object_id:   ID of the object to be created. Same string as
+                       `object_type` will be assigned, if an empty string
+                       (default) is given.
+
+        Returns:
+          `True` on success, `False` on failure.
         """
+        self.logger.info(
+            "*CREATE_OBJECT*: object_type='%s', object_id='%s', pose=%s@'%s', subframe='%s'"
+            % (object_type, object_id,
+               format_pose(pose.pose), pose.header.frame_id, subframe))
+
         obj_props = self._obj_props_dict.get(object_type)
         if obj_props is None:
-            raise RuntimeError('unknown object type[%s]' % object_type)
+            self.logger.error('unknown object type[%s]' % object_type)
+            return False
+
+        if object_id == '':
+            object_id = object_type
 
         # Setup a new collision object.
         co = CollisionObject()
         co.id = object_id
-        if obj_props.collision_meshes != []:
-            co.meshes     = obj_props.collision_meshes
-            co.mesh_poses = obj_props.collision_mesh_poses
-        else:
-            co.primitives      = obj_props.primitives
-            co.primitive_poses = obj_props.primitive_poses
-        co.subframe_names = obj_props.subframe_names
-        co.subframe_poses = obj_props.subframe_poses
-        co.operation      = CollisionObject.ADD
+        co.primitives      = obj_props.primitives
+        co.primitive_poses = obj_props.primitive_poses
+        co.meshes          = obj_props.collision_meshes
+        co.mesh_poses      = obj_props.collision_mesh_poses
+        co.subframe_names  = obj_props.subframe_names
+        co.subframe_poses  = obj_props.subframe_poses
+        co.operation       = CollisionObject.ADD
 
         # If the object pose is specified as that of subframe other than
         # 'base_link', convert the given pose to that of 'base_link'.
         # Then compute a transform from 'base_link' to the new parent link.
-        frame_id, pose = self._find_base_link_and_pose(frame_id, pose,
-                                                       co, subframe)
-        co.header.frame_id = frame_id
-        co.pose            = pose
+        pose = self._get_base_link_pose_from_subframe_pose(pose, co, subframe)
+        co.header = pose.header
+        co.pose   = pose.pose
 
         # Create a new collision object.
         self._psi.add_object(co)
@@ -483,10 +371,10 @@ class CollisionObjectManager(Node):
 
         # Create subframe transforms.
         base_link = object_id + '/base_link'
-        instance_props.subframe_transforms.append(
-            TransformStamped(header=Header(frame_id=frame_id),
-                             child_frame_id=base_link,
-                             transform=_transform_from_pose(pose)))
+        instance_props.subframe_transforms \
+            = [TransformStamped(header=Header(frame_id=pose.header.frame_id),
+                                child_frame_id=base_link,
+                                transform=transform_from_pose(pose.pose))]
         for subframe_name, subframe_pose in zip(obj_props.subframe_names,
                                                 obj_props.subframe_poses):
             if subframe_name != 'base_link':
@@ -494,9 +382,9 @@ class CollisionObjectManager(Node):
                     TransformStamped(
                         header=Header(frame_id=base_link),
                         child_frame_id=object_id + '/' + subframe_name,
-                        transform=_transform_from_pose(subframe_pose)))
+                        transform=transform_from_pose(subframe_pose)))
 
-        # Create new marker IDs if not exit for this object.
+        # Create new marker IDs if not existing for this object.
         if object_id not in self._marker_id_lists:
             self._marker_id_lists[object_id] \
               = self._generate_marker_id_list(len(obj_props.visual_mesh_urls))
@@ -522,16 +410,31 @@ class CollisionObjectManager(Node):
             instance_props.markers.append(marker)
 
         # Store object info.
-        with self._lock:
+        with self._instance_props_lock:
             self._instance_props_dict[object_id] = instance_props
 
-        # Add object to AllowedCollisionMatrix(acm)
-        self._set_acm_allowed(object_id, None, False)
+        # Add the object to AllowedCollisionMatrix(acm) and disallow collision
+        # against any other objects in default.
+        self._set_acm_allowed(object_id, None, allow=False, reset=True)
 
-        self.get_logger().info("created '%s' of type[%s]"
-                               %(co.id, object_type))
+        self.logger.info("created '%s' of type[%s]" % (co.id, object_type))
+        return True
 
-    def _remove_object(self, object_id, frame_id):
+    def remove_object(self, object_id: str='', frame_id: str='')-> None:
+        """ Remove attached or non-attached collision object.
+
+        Args:
+          object_id: ID of the object to be removed. If an empty
+                     string(default) is given, all non-attached collision
+                     objects as well as attached collision objects
+                     attached to `frame_id` will be removed.
+          frame_id:  ID of the frame to which attached collision objects
+                     to be removed are attached. If an empty string(default)
+                     is given, all attached collision objects will be removed.
+        """
+        self.logger.info("*REMOVE_OBJECT*: object_id='%s', frame_id='%s'"
+                         % (object_id, frame_id))
+
         if object_id != '':
             self._delete_markers_and_subframes(object_id)
         elif frame_id != '':
@@ -549,239 +452,596 @@ class CollisionObjectManager(Node):
         self._psi.remove_attached_object(frame_id, object_id)
         self._psi.remove_world_object(object_id)
 
-    def _attach_object(self, object_id, parent_link, leaf_id):
-        """Attach collision object
-        Args:
-          object_id   (str):  unique ID of the object to be attached/detached
-          parent_link (str):  name of link to be parent of the object
-        """
-        co = self._get_any_object(object_id)
-        if co is None:
-            raise RuntimeError("unknown collision object '%s'" % object_id)
+    def find_collision_object(self, object_id: str) \
+            -> Optional[CollisionObject]:
+        """ Find non-attached collision object with specified object ID.
 
-        # Make this object root of the tree attached to link.
-        old_root_id, old_parent_link = self._rotate_tree(co, leaf_id)
+        Args:
+          object_id: ID of the object to be searched for.
+
+        Returns:
+          * Collision object with `object_id`, if found.
+          * `None`, if not found.
+        """
+        return self._psi.get_objects([object_id]).get(object_id)
+
+    def find_attached_collision_object(self, object_id: str) \
+            ->Optional[AttachedCollisionObject]:
+        """ Find attached collision object with specified object ID.
+
+        Args:
+          object_id: ID of the object to be searched for.
+
+        Returns:
+          * Attached collision object with `object_id`, if found.
+          * `None`, if not found.
+        """
+        return self._psi.get_attached_objects([object_id]).get(object_id)
+
+    def attach_object(self, object_id: str, parent_link: str,
+                      leaf_id: str='')-> Optional[Tuple[str, PoseStamped]]:
+        """ Attach collision object to the specified link.
+
+        Args:
+          object_id:   ID of the first object to be attached.
+          parent_link: ID of link with which 'object_id' will be made contact.
+          leaf_id:     ID of the past-of-last object to be attached.
+
+        Returns:
+          * Tuple with two elements, ID of old root object and its pose.
+          * `None`, otherwise.
+        """
+        self.logger.info(
+            "*ATTACH_OBJECT*: object_id='%s', parent_link='%s', leaf_id='%s'"
+            % (object_id, parent_link, leaf_id))
+
+        co = self._find_object(object_id)
+        if co is None:
+            self.logger.error("unknown object '%s'" % object_id)
+            return None
 
         # If 'parent_link' is a subframe of another collision object,
-        # get frame ID its 'base_link'.
-        parent_link = _get_base_link(parent_link)
+        # get fullname of its 'base_link'.
+        parent_link = get_base_link(parent_link)
 
         # Lookup transform from 'base_link' of the current collision object
-        # to the parent link.
-        Tpo = self._tf2_buffer.lookup_transform(parent_link,
-                                                co.id + '/base_link', Time())
-        self._instance_props_dict[co.id].subframe_transforms[0] = Tpo
+        # to the parent link. Don't lookup within the block locking
+        # _instance_props_dict because _subframes_and_markers_cb would be
+        # blocked and prevents looking-up subframes.
+        try:
+            Tpo = self.node.lookup_transform(parent_link, co.id + '/base_link',
+                                             self.node.get_clock().now(),
+                                             Duration(seconds=2))
+        except Exception as e:
+            self.logger.error('CollisionObjectManager.attach_object(): %s' % e)
+            return None
 
-        # If 'parent_link' is a 'base_link' of another object, find its
-        # attach link and compute pose of 'co' w.r.t. it.
-        attach_link, pose \
-            = self._find_attach_link_and_pose(parent_link,
-                                              _pose_from_transform(
-                                                  Tpo.transform))
+        # Make this object root of the tree to be attached.
+        old_root_id, old_root_pose = self._rotate_tree(co, leaf_id)
+
+        # Set the parent of 'co' to 'parent_link'.
+        with self._instance_props_lock:
+            self._instance_props_dict[co.id].base_link_transform = Tpo
+
+        # Get 'attach_link', i.e. a link to which 'co' will be attached.
+        # - It should be 'parent_link', if it is not a 'base_link'
+        #   of another object.
+        # - It should be attach link of the parent object, otherwise.
+        # A transform from 'co' to 'attach_link' is also computed.
+        parent_co = self._find_object(decompose_link_name(parent_link)[0])
+        if parent_co is None:
+            attach_link = parent_link
+            Tao = transform_matrix(Tpo.transform)
+        else:
+            attach_link = parent_co.header.frame_id  # attach link of parent
+            Tao = pose_matrix(parent_co.pose) @ transform_matrix(Tpo.transform)
 
         # Attach 'co' and its descendants to 'attach_link' with 'pose'
         # described w.r.t. 'attach_link'.
-        self._attach_descendants(co, attach_link,
-                                 _pose_matrix(pose) @
-                                 tfs.inverse_matrix(_pose_matrix(co.pose)))
-        self._append_or_remove_touch_links(old_root_id, old_parent_link, True)
+        self._attach_or_detach_descendants(co, attach_link, Tao)
 
-    def _detach_object(self, object_id, parent_link, leaf_id):
-        aco = self._get_attached_object(object_id)
+        return old_root_id, old_root_pose
+
+    def detach_object(self, object_id: str, parent_link: str,
+                      leaf_id: str)-> Optional[Tuple[str, PoseStamped]]:
+        """ Detach collision object and make it contact with the specified
+            link.
+
+        Args:
+          object_id:   ID of the first object to be detached.
+          parent_link: ID of link with which the object will be made contact
+                       after detached.
+          leaf_id:     ID of the past-of-last object to be detached.
+
+        Returns:
+          * Tuple with two elements, ID of old root object and its pose.
+          * `None`, otherwise.
+        """
+        self.logger.info(
+            "*DETACH_OBJECT*: object_id='%s', parent_link='%s', leaf_id='%s'"
+            % (object_id, parent_link, leaf_id))
+
+        aco = self.find_attached_collision_object(object_id)
         if aco is None:
-            raise RuntimeError("unknown attached collision object '%s'"
-                               % object_id)
+            self.logger.error("unknown attached collision object '%s'"
+                              % object_id)
+            return None
 
-        # Make this object root of the tree attached to link.
-        old_root_id, old_parent_link = self._rotate_tree(aco.object, leaf_id)
+        # If 'parent_link' is a subframe of another collision object,
+        # get fullname of its 'base_link'.
+        parent_link = get_base_link(parent_link)
 
         # Lookup transform from 'base_link' of the current collision object
-        # to the parent link.
-        self._instance_props_dict[aco.object.id].subframe_transforms[0] \
-            = self._tf2_buffer.lookup_transform(_get_base_link(parent_link),
-                                            aco.object.id + '/base_link',
-                                            Time())
+        # to the parent link. Don't lookup within the block locking
+        # _instance_props_dict because _subframes_and_markers_cb would be
+        # blocked and prevents looking-up subframes.
+        try:
+            Tpo = self.node.lookup_transform(parent_link,
+                                             aco.object.id + '/base_link',
+                                             self.node.get_clock().now(),
+                                             Duration(seconds=2))
+        except Exception as e:
+            self.logger.error('CollisionObjectManager.detach_object(): %s' % e)
+            return None
 
-        # Detach 'aco' from its attach link.
-        self._psi.remove_attached_object(name=aco.object.id)
-        self.get_logger().info("detached '%s' from '%s'"
-                               %(aco.object.id, aco.link_name))
+        # Make this object root of the tree to be detached.
+        old_root_id, old_root_pose = self._rotate_tree(aco.object, leaf_id)
 
-        # Since all child attached objects are connected to the current
+        # Set the parent of 'aco' to 'parent_link'.
+        with self._instance_props_lock:
+            self._instance_props_dict[aco.object.id].base_link_transform = Tpo
+
+        # Since all child attached objects have contacts with the current
         # object 'co', we have to switch their attach links to 'link'.
-        co = self._get_object(aco.object.id)
-        for child_aco in self._psi.get_attached_objects().values():
-            if self._get_parent_id(child_aco.object.id) == co.id:
-                self._attach_descendants(child_aco.object, co.header.frame_id,
-                                         _pose_matrix(co.pose) @
-                                         tfs.inverse_matrix(
-                                             _pose_matrix(aco.object.pose)))
-        self._append_or_remove_touch_links(old_root_id, old_parent_link, True)
+        self._attach_or_detach_descendants(aco.object, '', None)
 
-    def _move_object(self, object_id, frame_id, pose, subframe):
-        co = self._get_any_object(object_id)
+        return old_root_id, old_root_pose
+
+    def move_object(self, object_id: str, pose: PoseStamped,
+                    subframe: str='base_link')-> bool:
+        """ Move object to the specified pose.
+        Other objects connected to the specified object also moved accordingly.
+        Transformation tree and attach links remain unchanged.
+
+        Args:
+          object_id: ID of the object to be moved.
+          pose:      Pose to which the object is moved.
+          subframe:  ID of subframe with which the pose of the object
+                     is specified.
+        """
+        self.logger.info(
+            "*MOVE_OBJECT*: object_id='%s', pose=%s@'%s', subframe='%s'"
+            % (object_id, format_pose(pose.pose), pose.header.frame_id,
+               subframe))
+
+        co = self._find_object(object_id)
         if co is None:
-            raise RuntimeError("unknown collision object '%s'" % object_id)
+            self.logger.error("unknown collision object '%s'" % object_id)
+            return False
 
-        # Transform the given pose from 'frame_id' to parent link of 'co'.
-        parent_link = self._get_parent_link(co.id)
-        pose = _pose_from_matrix(
-                   _transform_matrix(
-                       self._tf2_buffer.lookup_transform(parent_link, frame_id,
-                                                         Time()).transform) @
-                   _pose_matrix(pose))
+        # Transform the given pose to that w.r.t. parent link of 'co'.
+        pose.header.stamp = self.node.get_clock().now()
+        pose = self.node.transform_pose_to_target_frame(
+                   pose, target_frame=self._get_parent_link(co.id))
 
         # Transform the given pose of subframe to that of 'base_link'
         # described w.r.t. 'parent_link' which is a parent link of 'object_id'.
-        parent_link, pose = self._find_base_link_and_pose(parent_link, pose,
-                                                          co, subframe)
-        self._instance_props_dict[co.id].subframe_transforms[0] \
-            = TransformStamped(header=Header(frame_id=parent_link),
-                               child_frame_id=co.id + '/base_link',
-                               transform=_transform_from_pose(pose))
+        pose = self._get_base_link_pose_from_subframe_pose(pose, co, subframe)
+        with self._instance_props_lock:
+            self._instance_props_dict[co.id].base_link_transform \
+                = TransformStamped(header=pose.header,
+                                   child_frame_id=co.id + '/base_link',
+                                   transform=transform_from_pose(pose.pose))
         self._move_descendants(co,
-                               _transform_matrix(
-                                   self._tf2_buffer.lookup_transform(
-                                       co.header.frame_id, parent_link,
-                                       Time()).transform) @ \
-                               tfs.inverse_matrix(_pose_matrix(co.pose)))
+                               transform_matrix(
+                                   self.node.lookup_transform(
+                                       co.header.frame_id,
+                                       pose.header.frame_id,
+                                       pose.header.stamp,
+                                       Duration(seconds=2)).transform) @
+                               pose_matrix(pose.pose))
+        return True
 
-    def _append_or_remove_touch_links(self, object_id, link, append):
-        aco = self._get_attached_object(object_id)
-        if aco is None:
-            return
-        touch_links = list(set(aco.touch_links) |
-                           set(self._get_touch_links(link))) if append else \
-                      list(set(aco.touch_links) -
-                           set(self._get_touch_links(link)))
-        self._psi.attach_object(aco, touch_links=touch_links)
-        self.get_logger().info(
-            "protect '%s' attached to '%s' with touch links%s"
-            % (aco.object.id, aco.link_name, aco.touch_links))
+    def allow_collision(self, object_id: str, frame_id: str)-> None:
+        """ Allow the specified object collide againt the specified frame.
+        Add touch links associated with `frame_id` to `object_id`, if it is
+        an attached collision object. If the object is non-attached collision
+        object, the touch links are added to Allowed Collision Matrix(ACM).
 
-    def _reset_touch_links(self):
-        for aco in self._psi.get_attached_objects().values():
+        Args:
+          object_id: ID of object collision allowed.
+          frame_id:  ID of frame with which `object_id` is allowed collision.
+        """
+        self.logger.info("*ALLOW_COLLISION*: object_id='%s', frame_id='%s'"
+                         % (object_id, frame_id))
+
+        touch_links = self._get_touch_links(frame_id)
+        aco = self.find_attached_collision_object(object_id)
+        if aco is not None:
             self._psi.attach_object(aco,
-                                    touch_links=self._get_parent_touch_links(
-                                                    aco.object.id))
-        self.get_logger().info(
-            'reset touch links for all attached collision objects')
+                                    touch_links=list(set(aco.touch_links) |
+                                                     set(touch_links)))
+        else:
+            self._set_acm_allowed(object_id, touch_links,
+                                  allow=True, reset=False)
 
-    def _get_object_info(self, object_id):
-        info = CollisionObjectInfo()
-        info.object_id = object_id
-        co = self._get_object(object_id)
+    def disallow_collision(self, object_id: str, frame_id: str)-> None:
+        """ Disallow the specified object collide againt the specified frame.
+        Remove touch links associated with `frame_id` from `object_id`,
+        if it is an attached collision object. If the object is non-attached
+        collision object, the touch links are removed from
+        Allowed Collision Matrix(ACM).
+
+        Args:
+          object_id: ID of object collision disallowed.
+          frame_id:  ID of frame with which `object_id` is disallowed
+                     collision.
+        """
+        self.logger.info("*DISALLOW_COLLISION*: object_id='%s', frame_id='%s'"
+                         % (object_id, frame_id))
+
+        touch_links = self._get_touch_links(frame_id)
+        aco = self.find_attached_collision_object(object_id)
+        if aco is not None:
+            self._psi.attach_object(aco,
+                                    touch_links=list(set(aco.touch_links) -
+                                                     set(touch_links)))
+        else:
+            self._set_acm_allowed(object_id, touch_links,
+                                  allow=False, reset=False)
+
+    def reset_collision(self, object_id: str)-> None:
+        """ Reset ACM entries and touch links of the specified object.
+        * If `object_id` is an attached collision object, its touch links
+          are updated so that only touch links associated with its parent
+          frame are included. In addition, all entries concerning with
+          `object_id` in ACM are cleared.
+        * If `object_id` is an non-attached collision object, entries
+          concerning with `object_id` in ACM are updated so that collision
+          against only touch links associated with its parent frame are
+          allowed.
+
+        Args:
+          object_id: ID of the object whose ACM and touch links to be reset.
+        """
+        self.logger.info("*RESET_COLLISION*: object_id='%s'" % object_id)
+
+        touch_links = self._get_parent_touch_links(object_id)
+        aco = self.find_attached_collision_object(object_id)
+        if aco is not None:
+            self._psi.attach_object(aco, touch_links=touch_links)
+            self._set_acm_allowed(object_id, None, allow=False, reset=True)
+        else:
+            self._set_acm_allowed(object_id, touch_links,
+                                  allow=True, reset=True)
+
+    def get_attached_descendant_objects(self, frame_id: str) \
+            -> List[AttachedCollisionObject]:
+        aco_list = []
+        for child_aco in self._psi.get_attached_objects().values():
+            if self._get_parent_link(child_aco.object.id) == frame_id:
+                aco_list.append(child_aco)
+                aco_list += self.get_attached_descendant_objects(
+                                child_aco.object.id + '/base_link')
+        return aco_list
+
+    def get_object_info(self, object_id: str):
+        """ Get information on attached or non-attached collision object.
+
+        Args:
+          object_id: ID of object whose infomation will be searched for.
+
+        Returns:
+          * Information on the object specified by `object_id`, if found.
+          * `None`, otherwise.
+        """
+        self.logger.info("*GET_OBJECT_INFO*: object_id='%s'" % object_id)
+
+        try:
+            return CollisionObjectManager.CollisionObjectInfo(self, object_id)
+        except RuntimeError as e:
+            self.logger.error(str(e))
+            return None
+
+    def get_attached_descendant_objects_info(self, frame_id: str):
+        """ Get information on attached or non-attached collision objects
+            having contact with the specified frame.
+
+        Args:
+          frmae_id: ID of frame with which the searched objects are made
+                    contact.
+
+        Returns:
+          List of information on the objects having contact with `object_id`.
+        """
+        self.logger.info("*GET_ATTACHED_CHILD_OBJECTS_INFO*: frame_id='%s'"
+                         % frame_id)
+
+        info_list = []
+        for aco in self.get_attached_descendant_objects(frame_id):
+            info_list.append(CollisionObjectManager.CollisionObjectInfo(
+                                 self, aco.object.id))
+        return info_list
+
+    def relative_frame_pose(self, frame_id: str, object_id: str) \
+            -> PoseStamped:
+        """ Get pose of the specified frame with respect to the base link
+            of the specified object.
+
+        Args:
+          frame_id:  ID of frame whose pose to be obtained.
+          object_id: ID of frame with respect to whose base link the pose
+                     of `frame_id` is described.
+
+        Returns:
+          Pose of `frame_id` with respect to 'base_link' of `object_id`.
+
+        Raises:
+          ValueError: if the attach link of the object to which `frame_id`
+                      belongs is different from that of `object_id`.
+        """
+        co_id, subframe = decompose_link_name(frame_id)
+        co = self._find_object(co_id)
         if co is None:
-            aco = self._get_attached_object(object_id)
-            if aco is None:
-                raise RuntimeError("unknown collision object '%s'" % object_id)
-            info.attach_link = aco.link_name
-            info.touch_links = aco.touch_links
-            info.pose        = PoseStamped(aco.object.header, aco.object.pose)
-        else:
-            info.pose = PoseStamped(co.header, co.pose)
-        info.object_type = self._instance_props_dict[object_id].type
-        info.parent_link = self._get_parent_link(object_id)
-        return info
+            raise ValueError('no object associated with specified frame[%s]'
+                             % frame_id)
+        rco = self._find_object(object_id)
+        if rco is None:
+            raise ValueError('unknown object[%s]' % object_id)
+        if co.header.frame_id != rco.header.frame_id:
+            raise ValueError('different attach links[%s != %s]'
+                             % (co.header.frame_id, rco.header.frame_id))
+        return PoseStamped(header=Header(frame_id=object_id + '/base_link'),
+                           pose=pose_from_matrix(tfs.inverse_matrix(
+                                                     pose_matrix(rco.pose)) @
+                                                 pose_matrix(co.pose) @
+                                                 pose_matrix(
+                                                     co.subframe_poses[
+                                                         co.subframe_names \
+                                                           .index(subframe)])))
 
-    def _get_attached_child_object_info(self, frame_id):
-        for aco in self._psi.get_attached_objects().values():
-            if self._get_parent_link(aco.object.id) == frame_id:
-                info = CollisionObjectInfo()
-                info.object_id   = aco.object.id
-                info.attach_link = aco.link_name
-                info.touch_links = aco.touch_links
-                info.pose        = PoseStamped(aco.object.header,
-                                               aco.object.pose)
-                info.object_type = self._instance_props_dict[info.object_id] \
-                                       .type
-                info.parent_link = self._get_parent_link(info.object_id)
-                return info
-        return None
+    #
+    # Callbacks
+    #
+    def _subframes_and_markers_cb(self):
+        """ Timer callback.
+        Publish subframes and visual markers periodically.
+        """
+        now = self.node.get_clock().now().to_msg()
+        transforms = []
+        markers = []
+        with self._instance_props_lock:
+            for instance_props in self._instance_props_dict.values():
+                for subframe_transform in instance_props.subframe_transforms:
+                    subframe_transform.header.stamp = now
+                    transforms.append(subframe_transform)
+                for marker in instance_props.markers:
+                    marker.header.stamp = now
+                    markers.append(marker)
+        self.node.tf2_broadcaster.sendTransform(transforms)
+        self._marker_pub.publish(MarkerArray(markers=markers))
 
-    def _set_collision_allowed(self, object_id, frame_id, allow):
-        if frame_id is None:
-            others = None
-        else:
-            other_id, _ = _decompose_link_name(frame_id)
-            others = [other_id] if other_id != '' else \
-                     self._get_touch_links(frame_id)
-        self._set_acm_allowed(object_id, others, allow=allow)
+    def _get_collision_object_cb(self, req, res):
+        """ Service callback for GetCollisionObject.
+        Send response with binary mesh data according to the requested URL
+        of mesh resource.
+        """
+        def _create_link_mesh(mesh_url, mesh_pose, mesh_scale):
+            link_geometry = LinkGeometry()
+            link_geometry.origin = mesh_pose
+            link_geometry.primitive.type = 0  # Mesh
+            link_geometry.primitive.dimensions = [mesh_scale.x, mesh_scale.y,
+                                                  mesh_scale.z]
+            with open(filepath_from_url(mesh_url), 'rb') as f:
+                link_geometry.data = f.read()
+            return link_geometry
 
-        # acm = self._psi.get_planning_scene(
-        #            PlanningSceneComponents.ALLOWED_COLLISION_MATRIX) \
-        #           .allowed_collision_matrix
-        # for entry_name, entry_value in zip(acm.entry_names, acm.entry_values):
-        #     print('--- %s ---' % entry_name)
-        #     for other_name, enabled in zip(acm.entry_names,
-        #                                    entry_value.enabled):
-        #         if enabled:
-        #             print('%s <-> %s' % (entry_name, other_name))
+        def _create_link_primitive(primitive, primitive_pose):
+            return LinkGeometry(origin=primitive_pose, primitive=primitive)
+
+        def _create_link_material(color):
+            return Material(color=color, texture_height=0, texture_width=0)
+
+        self.logger.info('GetCollisionObject[object_type=%s]'
+                         % req.object_type)
+
+        obj_props = self._obj_props_dict.get(req.object_type)
+        if not obj_props:
+            self.logger.error('Unknown obejct type[%s]' % req.object_type)
+            return
+
+        try:
+            res.visual_array = [_create_link_mesh(mesh_url,
+                                                  mesh_pose, mesh_scale)
+                                for mesh_url, mesh_pose, mesh_scale
+                                in zip(obj_props.visual_mesh_urls,
+                                       obj_props.visual_mesh_poses,
+                                       obj_props.visual_mesh_scales)]
+            if not obj_props.primitives:
+                res.collision_array = [_create_link_mesh(mesh_url,
+                                                         mesh_pose, mesh_scale)
+                                       for mesh_url, mesh_pose, mesh_scale
+                                       in zip(obj_props.collision_mesh_urls,
+                                              obj_props.collision_mesh_poses,
+                                              obj_props.collision_mesh_scales)]
+            else:
+                res.collision_array = [_create_link_primitive(primitive,
+                                                              primitive_pose)
+                                       for primitive, primitive_pose
+                                       in zip(obj_props.primitives,
+                                              obj_props.primitive_poses)]
+            res.material_array = [_create_link_material(mesh_color)
+                                  for mesh_color
+                                  in obj_props.visual_mesh_colors]
+        except Exception as e:
+            self.logger.error('_get_collision_object_cb(): %s' % e)
+
+        return res
 
     #
     # Utilities
     #
-    def _create_link_geometry(self, mesh_url, mesh_pose, mesh_scale):
-        link_geometry = LinkGeometry()
-        link_geometry.origin = mesh_pose
-        link_geometry.primitive.type = 0  # Mesh
-        link_geometry.primitive.dimensions = [mesh_scale.x, mesh_scale.y,
-                                              mesh_scale.z]
-        with open(filepath_from_url(mesh_url), 'rb') as f:
-            link_geometry.data = f.read()
-        return link_geometry
+    def _load_databases(self, urls: List[str])-> Dict:
+        databases = {}
+        for url in urls:
+            try:
+                with open(filepath_from_url(url), 'r') as f:
+                    databases |= yaml.safe_load(f)
+            except Exception as e:
+                self.logger.error('failed to load database: %s' % e)
+        return databases
 
-    def _create_link_primitive(self, primitive, primitive_pose):
-        return LinkGeometry(origin=primitive_pose, primitive=primitive)
+    def _load_mesh(self, url: str,
+                   scale: Tuple[float, float, float]=(0.001, 0.001, 0.001)) \
+                   -> Mesh:
+        try:
+            with pyassimp.load(filepath_from_url(url)) as scene:
+                if not scene.meshes or len(scene.meshes) == 0:
+                    raise RuntimeError("no meshes in the file[%s]" % url)
+                if len(scene.meshes[0].faces) == 0:
+                    raise RuntimeError("no faces in the mesh loaded from file[%s]"
+                                       % url)
 
-    def _create_material(self, color):
-        return Material(color=color, texture_height=0, texture_width=0)
+            mesh = Mesh()
+            first_face = scene.meshes[0].faces[0]
+            if hasattr(first_face, '__len__'):
+                for face in scene.meshes[0].faces:
+                    if len(face) == 3:
+                        triangle = MeshTriangle()
+                        triangle.vertex_indices = [face[0], face[1], face[2]]
+                        mesh.triangles.append(triangle)
+            elif hasattr(first_face, 'indices'):
+                for face in scene.meshes[0].faces:
+                    if len(face.indices) == 3:
+                        triangle = MeshTriangle()
+                        triangle.vertex_indices = [face.indices[0],
+                                                   face.indices[1],
+                                                   face.indices[2]]
+                        mesh.triangles.append(triangle)
+            else:
+                raise RuntimeError("unable to build triangles from mesh with unknown structure")
+        except RuntimeError as e:
+            self.logger.error('failed to load mesh from file: %s' % e)
+            return None
 
-    def _rotate_tree(self, co, leaf_id):
-        def _inverse_transform(transform):
+        for vertex in scene.meshes[0].vertices:
+            mesh.vertices.append(Point(x=vertex[0]*scale[0],
+                                       y=vertex[1]*scale[1],
+                                       z=vertex[2]*scale[2]))
+        return mesh
+
+    def _rotate_tree(self, co: CollisionObject, leaf_id: str) \
+            -> Tuple[str, PoseStamped]:
+        """ Rotate transformation tree so that the given collision object
+        become root.
+        Starting at the given collision object, this functions ascends the
+        transformation tree until one of the following three conditions is
+        met:
+        * Reached a non-attached collision object.
+        * Reahced an attached collision object whose parent is not an object
+          of any type.
+        * Reached an attached collision object whose parent is an object
+          with the specified object ID.
+
+        Args:
+          co:      Attached or non-attached collision object to be root.
+          leaf_id: ID of the past-of-last object to be rotated.
+
+        Returns:
+          Tuple with two elements, ID of old root object and its pose.
+        """
+        def _decompose_transform(transform: TransformStamped) \
+                -> Tuple[str, PoseStamped]:
+            return (decompose_link_name(transform.child_frame_id)[0],
+                    PoseStamped(
+                        header=transform.header,
+                        pose=pose_from_transform(transform.transform)))
+
+        def _inverse_transform(transform: TransformStamped)-> TransformStamped:
             return TransformStamped(
                        header=Header(frame_id=transform.child_frame_id),
                        child_frame_id=transform.header.frame_id,
-                       transform=_transform_from_matrix(
+                       transform=transform_from_matrix(
                            tfs.inverse_matrix(
-                               _transform_matrix(transform.transform))))
+                               transform_matrix(transform.transform))))
 
-        # If 'co' is not attached to any links, we have reached root!
-        if self._get_attached_object(co.id) is None:
+        # If 'co' is non-attached collision object, we have reached root!
+        if self.find_attached_collision_object(co.id) is None:
             self._psi.attach_object(co, co.header.frame_id)
-            return co.id, self._get_parent_link(co.id)
+            return _decompose_transform(
+                       self._instance_props_dict[co.id].base_link_transform)
 
-        # If 'co' is not attached to any other collision object or attached
-        # to an object with ID of 'leaf_id', we have reached root!
-        parent_co = self._get_any_object(self._get_parent_id(co.id))
+        # If parent of 'co' is not a any type of collision object
+        # or is an object with 'leaf_id', we have reached root!
+        parent_co = self._find_object(self._get_parent_id(co.id))
         if parent_co is None or parent_co.id == leaf_id:
-            return co.id, self._get_parent_link(co.id)
+            return _decompose_transform(
+                       self._instance_props_dict[co.id].base_link_transform)
 
-        # Reverse parent-child relation between 'co' and its parent.
-        old_root_id, old_parent_link = self._rotate_tree(parent_co, leaf_id)
-        self._instance_props_dict[parent_co.id].subframe_transforms[0] \
-            = _inverse_transform(
-                    self._instance_props_dict[co.id].subframe_transforms[0])
-        return old_root_id, old_parent_link
+        # Ascend transformation tree until reached the root.
+        old_root_id, old_root_pose = self._rotate_tree(parent_co, leaf_id)
 
-    def _attach_descendants(self, co, attach_link, T):
-        # Attach 'co' to 'attach_link'.
-        co.header.frame_id = attach_link
-        co.pose = _pose_from_matrix(T @ _pose_matrix(co.pose))
-        touch_links = self._get_parent_touch_links(co.id)
-        self._psi.attach_object(co, attach_link, touch_links)
-        self.get_logger().info("attached '%s' to '%s' with touch_links%s"
-                               %(co.id, attach_link, touch_links))
+        # Reverse parent-child relation between 'co' and 'parent_co'
+        # in the transformation tree. However, touch links are kept unchanged.
+        with self._instance_props_lock:
+            self._instance_props_dict[parent_co.id].base_link_transform \
+                = _inverse_transform(
+                      self._instance_props_dict[co.id].base_link_transform)
+        return old_root_id, old_root_pose
+
+    def _attach_or_detach_descendants(self, co: CollisionObject,
+                                      attach_link: str, Tao)-> None:
+        """ Attach or detach the specified collision object and update
+            attach links of its descendants.
+
+        Args:
+          co:          Collision object.
+          attach_link: If not empty, `co` and its descendants are attached to
+                       this link. If empty, 'co' is detached from the current
+                       attach link and attach links of its descendants are
+                       updated to the frame describing pose of 'co'.
+          Tao:         Transformation matrix from `co` to `attach_link`.
+                       Valid only if `attach_link` is not empty.
+        """
+        if attach_link != '':
+            # Attach 'co' to 'attach_link'.
+            co.header.frame_id = attach_link
+            co.pose = pose_from_matrix(Tao)
+            touch_links = self._get_parent_touch_links(co.id)
+            self._psi.attach_object(co, attach_link, touch_links)
+            self.logger.info("attached '%s' to '%s'@%s with touch_links%s"
+                             % (co.id, attach_link, format_pose(co.pose),
+                                touch_links))
+        else:
+            # Detach 'co' from its current attach link.
+            self._psi.remove_attached_object(name=co.id)
+            self.logger.info("detached '%s' from '%s'@%s"
+                             % (co.id, co.header.frame_id,
+                                format_pose(co.pose)))
+            co = self.find_collision_object(co.id)
+            attach_link = co.header.frame_id
+            Tao = pose_matrix(co.pose)
 
         # Since all child attached objects are connected to the current
         # object 'co', we have to switch their attach links to 'attach_link'.
         for child_aco in self._psi.get_attached_objects().values():
             if self._get_parent_id(child_aco.object.id) == co.id:
-                self._attach_descendants(child_aco.object, attach_link, T)
+                self._attach_or_detach_descendants(
+                    child_aco.object, attach_link,
+                    Tao @
+                    transform_matrix(
+                        self._instance_props_dict[child_aco.object.id] \
+                        .base_link_transform.transform))
 
-    def _move_descendants(self, co, T):
-        co.pose = _pose_from_matrix(T @ _pose_matrix(co.pose))
-        aco = self._get_attached_object(co.id)
+    def _move_descendants(self, co: CollisionObject, Tao)-> None:
+        """ Move collision of objects specified and its descendants.
+
+        Args:
+          co:  Root collision object to be moved.
+          Tao: Transformation matrix from `co` to attach link after moved.
+        """
+        co.pose = pose_from_matrix(Tao)
+        aco = self.find_attached_collision_object(co.id)
         if aco is None:
             self._psi.add_object(co)
         else:
@@ -790,138 +1050,174 @@ class CollisionObjectManager(Node):
         # Set poses for all child attached objects.
         for child_aco in self._psi.get_attached_objects().values():
             if self._get_parent_id(child_aco.object.id) == co.id:
-                self._move_descendants(child_aco.object, T)
+                self._move_descendants(
+                    child_aco.object,
+                    Tao @
+                    transform_matrix(
+                        self._instance_props_dict[child_aco.object.id] \
+                        .base_link_transform.transform))
 
-    def _find_base_link_and_pose(self, frame_id, pose, co, subframe):
-        """
+    def _get_base_link_pose_from_subframe_pose(self, pose: PoseStamped,
+                                               co: CollisionObject,
+                                               subframe: str)-> PoseStamped:
+        """ Convert subframe pose of collision object to base link pose.
+
         Args:
-          frame_id (str): reference frame for specifying pose of the object
-          pose (geometry_msgs/Pose): pose of 'subframe' w.r.t. 'frame_id'
-          co (moveit_msgs/CollisionObject): colliion object
-          subframe (str): subframe name with which the pose of 'co'
-                          is specified
+          pose:     Pose of `subframe`.
+          co:       Collision object.
+          subframe: Subframe name with which the pose of `co` is specified.
+
+        Returns:
+          Pose of 'base_link' of `co`. If 'pose.header.frame_id' is a subframe
+          of any other collision object, the pose is described with respect to
+          'base_link' of that object.
         """
         def _subframe_pose(co, subframe):
             return co.subframe_poses[co.subframe_names.index(subframe)]
 
         # Convert the given pose of 'subframe' of 'co' to that of 'base_link'.
-        pose = _pose_from_matrix(_pose_matrix(pose) @
-                                 tfs.inverse_matrix(
-                                     _pose_matrix(
-                                         _subframe_pose(co, subframe))))
+        pose.pose = pose_from_matrix(pose_matrix(pose.pose) @
+                                     tfs.inverse_matrix(
+                                         pose_matrix(
+                                             _subframe_pose(co, subframe))))
 
-        # Separate the parent link 'frame_id' into object ID and subframe name.
-        parent_id, parent_subframe = _decompose_link_name(frame_id)
+        # Separate the parent link 'pose.header.frame_id' into object ID
+        # and subframe name.
+        parent_id, parent_subframe = decompose_link_name(pose.header.frame_id)
 
-        # If the parent link 'frame_id' is a subframe of any other collision
-        # object, return its 'base_link' and the pose of 'base_link' of 'co'
+        # If the parent link is a subframe of any other collision object,
+        # return its 'base_link' and the pose of 'base_link' of 'co'
         # w.r.t. it.
-        return (frame_id, pose) if parent_id == '' else \
-               (parent_id + '/base_link',
-                _pose_from_matrix(
-                       _pose_matrix(
-                           _subframe_pose(self._get_any_object(parent_id),
-                                          parent_subframe)) @
-                       _pose_matrix(pose)))
+        if parent_id != '':
+            pose.header.frame_id = parent_id + '/base_link'
+            pose.pose = pose_from_matrix(
+                            pose_matrix(
+                                _subframe_pose(self._find_object(parent_id),
+                                               parent_subframe)) @
+                            pose_matrix(pose.pose))
+        return pose
 
-    def _find_attach_link_and_pose(self, frame_id, pose):
-        # If 'frame_id' is the 'base_link' of any collision object,
-        # return its attach link and convert the given pose from 'frame_id'
-        # to the attach link.
-        co = self._get_any_object(_decompose_link_name(frame_id)[0])
-        return (frame_id, pose) if co is None else \
-               (co.header.frame_id,
-                _pose_from_matrix(_pose_matrix(co.pose) @ _pose_matrix(pose)))
+    def _find_object(self, object_id: str)-> Optional[CollisionObject]:
+        """ Find attached or non-attached collision object
+        with specified object ID.
 
-    def _get_object(self, object_id):
-        return self._psi.get_objects([object_id]).get(object_id)
+        Args:
+          object_id: ID of the object to be searched for.
 
-    def _get_attached_object(self, object_id):
-        return self._psi.get_attached_objects([object_id]).get(object_id)
+        Returns:
+          * Collision object part of the attached collision object or
+            collision object with `object_id`, if found.
+          * `None`, if neighter found.
+        """
+        aco = self.find_attached_collision_object(object_id)
+        return aco.object if aco else self.find_collision_object(object_id)
 
-    def _get_any_object(self, object_id):
-        aco = self._get_attached_object(object_id)
-        return self._get_object(object_id) if aco is None else aco.object
+    def _get_parent_link(self, object_id: str)-> str:
+        """ Get parent link of the attached or non-attached collision object.
 
-    def _get_parent_link(self, object_id):
+        Args:
+          object_id: ID of the object to be searched for.
+
+        Returns:
+          Parent link of the object specified by `object_id`.
+        """
         return self._instance_props_dict[object_id].parent_link
 
-    def _get_parent_id(self, object_id):
-        return _decompose_link_name(self._get_parent_link(object_id))[0]
+    def _get_parent_id(self, object_id: str)-> str:
+        """ Get object ID of the parent of attached or non-attached collision
+        object with specified object ID.
 
-    def _get_touch_links(self, link):
-        object_id, _ = _decompose_link_name(link)
+        Args:
+          object_id: ID of the object to be searched for.
+
+        Returns:
+          * ID of the parent of `object_id`, if it is an attached or
+            non-attached collision object.
+          * An empty string, if not.
+        """
+        return decompose_link_name(self._get_parent_link(object_id))[0]
+
+    def _get_touch_links(self, link: str)-> List[str]:
+        """ Get touch links associated with the specified link.
+
+        Args:
+          link: ID of link whose touch links are searched for.
+
+        Returns:
+          * A list with only one element, unique ID of the object, if `link`
+            represents a subframe of either an attached or a non-attached
+            collision object.
+          * Touch links associated with `link`, if `link` represents neither
+            an attached nor a non-attached collision object.
+        """
+        object_id, _ = decompose_link_name(link)
         return self._touch_links.get(link, []) if object_id == '' else \
-               [object_id + '/base_link']
+               [object_id]
 
-    def _get_parent_touch_links(self, object_id):
+    def _get_parent_touch_links(self, object_id)-> List[str]:
         return self._get_touch_links(self._get_parent_link(object_id))
 
-    def _generate_marker_id_list(self, n):
+    def _generate_marker_id_list(self, n: int)-> List[int]:
         marker_id_list = []
         for i in range(n):
             marker_id_list.append(self._marker_id_min)
             self._marker_id_min += 1
         return marker_id_list
 
-    def _delete_markers_and_subframes(self, object_id):
+    def _delete_markers_and_subframes(self, object_id: str)-> None:
         instance_props = self._instance_props_dict.get(object_id)
         if instance_props is None:
-            self.get_logger().error('unknown object[%s]' % object_id)
+            self.logger.error('unknown object[%s]' % object_id)
             return
         self._marker_pub.publish(
-            MarkerArray(markers=[Marker(id=marker.id, action=Marker.DELETE)
+            MarkerArray(markers=[Marker(header=marker.header,
+                                        id=marker.id, action=Marker.DELETE)
                                  for marker in instance_props.markers]))
-        with self._lock:
+        with self._instance_props_lock:
             del self._instance_props_dict[object_id]
-        self.get_logger().info("removed '%s'" % object_id)
+        self.logger.info("removed '%s'" % object_id)
 
-    def _set_acm_allowed(self, object_id, others, allow):
-        acm = self._get_acm()
-        if others is None:
-            acm.set_allowed(object_id, None, allow=allow)
+    def _set_acm_allowed(self, object_id: str, other_links: List[str],
+                         *, allow: bool, reset: bool)-> None:
+        # Create a new ACM by modifying the existing one.
+        acm = self._get_planning_scene.call(
+                  GetPlanningScene.Request(component=PlanningSceneComponents \
+                                           .ALLOWED_COLLISION_MATRIX)) \
+                  .scene.allowed_collision_matrix
+        if reset:
+            for other_link in acm.entry_names:
+                acm.set_allowed(object_id, other_link, False)
+
+        if other_links is None:
+            acm.set_default(object_id, allow)
+            self.logger.info("%s '%s' collision by default"
+                             % ('allow' if allow else 'disallow', object_id))
         else:
-            for other in others:
-                acm.set_allowed(object_id, other, allow=allow)
-        self._apply_acm(acm)
+            for other_link in other_links:
+                acm.set_allowed(object_id, other_link, allow)
+            self.logger.info("%s '%s' collision against %s"
+                             % ('allow' if allow else 'disallow',
+                                object_id, other_links))
 
-        if others is None:
-            self.get_logger().info("%s collision against '%s' in default"
-                                   % ('allow' if allow else 'disallow',
-                                      object_id))
-        else:
-            self.get_logger().info("%s collision between '%s' and %s"
-                                   % ('allow' if allow else 'disallow',
-                                      object_id, str(others)))
-
-    def _get_acm(self):
-        return self._get_planning_scene.call(
-                   GetPlanningScene.Request(
-                       component=PlanningSceneComponents.ALLOWED_COLLISION_MATRIX)) \
-                   .scene.allowed_collision_matrix
-
-    def _apply_acm(self, acm):
+        # Apply the created ACM to the planning scene.
         scene = PlanningScene()
         scene.allowed_collision_matrix = acm
         scene.is_diff = True
         scene.robot_state.is_diff = True
         self._psi.apply_planning_scene(scene)
 
-
-#########################################################################
-#  Entry point                                                          #
-#########################################################################
-def main():
-    try:
-        rclpy.init(args=sys.argv)
-
-        node = CollisionObjectManager('collision_object_manager')
-        # rclpy.spin(node)
-        executor = MultiThreadedExecutor()
-        executor.add_node(node)
-        executor.spin()
-    except Exception as e:
-        print('*** Terminate the node due to exception: %s' % e)
-
-if __name__ == '__main__':
-    main()
+    def _get_acm_allowed_entries(self, object_id: str)-> List[str]:
+        acm = self._get_planning_scene.call(
+                  GetPlanningScene.Request(component=PlanningSceneComponents \
+                                           .ALLOWED_COLLISION_MATRIX)) \
+                  .scene.allowed_collision_matrix
+        if object_id in acm.entry_names:
+            entry_values = acm.entry_values[acm.entry_names.index(object_id)]
+            return [name for j, name in enumerate(acm.entry_names)
+                    if entry_values.enabled[j]]
+        elif object_id in acm.default_entry_names and \
+             acm.default_entry_values[acm.default_entry_names \
+                                      .index(object_id)]:
+            return ['ANY']
+        else:
+            return []

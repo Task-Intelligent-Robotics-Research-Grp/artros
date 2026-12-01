@@ -18,14 +18,14 @@
       joint_trajectory_controller:
         type: joint_trajectory_controller/JointTrajectoryController
 
-      scaled_joint_trajectory_controller:
-        type: ur_controllers/ScaledJointTrajectoryController
-
       forward_velocity_controller:
-        type: velocity_controllers/JointGroupVelocityController
+        type: forward_command_controller/ForwardCommandController
+
+      forward_effort_controller:
+        type: forward_command_controller/ForwardCommandController
 
       forward_position_controller:
-        type: position_controllers/JointGroupPositionController
+        type: forward_command_controller/ForwardCommandController
 
       force_mode_controller:
         type: ur_controllers/ForceModeController
@@ -44,6 +44,9 @@
 
       tool_contact_controller:
         type: ur_controllers/ToolContactController
+
+      motion_primitive_forward_controller:
+        type: motion_primitives_controllers/MotionPrimitivesForwardController
 
       cartesian_compliance_controller:
         type: cartesian_compliance_controller/CartesianComplianceController
@@ -91,7 +94,7 @@
         - torque.y
         - torque.z
       frame_id: $(var arm_name)_tool0
-      topic_name: ft_data
+      topic_name: wrench
       sensor_filter_chain:
         filter1:
           # name: low_pass_filter
@@ -133,34 +136,11 @@
         $(var arm_name)_wrist_1_joint: { trajectory: 0.2, goal: 0.1 }
         $(var arm_name)_wrist_2_joint: { trajectory: 0.2, goal: 0.1 }
         $(var arm_name)_wrist_3_joint: { trajectory: 0.2, goal: 0.1 }
-
-  scaled_joint_trajectory_controller:
-    ros__parameters:
-      joints:
-        - $(var arm_name)_shoulder_pan_joint
-        - $(var arm_name)_shoulder_lift_joint
-        - $(var arm_name)_elbow_joint
-        - $(var arm_name)_wrist_1_joint
-        - $(var arm_name)_wrist_2_joint
-        - $(var arm_name)_wrist_3_joint
-      command_interfaces:
-        - position
-      state_interfaces:
-        - position
-        - velocity
-      state_publish_rate: 100.0
-      action_monitor_rate: 20.0
-      allow_partial_joints_goal: false
-      constraints:
-        stopped_velocity_tolerance: 0.2
-        goal_time: 0.0
-        $(var arm_name)_shoulder_pan_joint: { trajectory: 0.2, goal: 0.1 }
-        $(var arm_name)_shoulder_lift_joint: { trajectory: 0.2, goal: 0.1 }
-        $(var arm_name)_elbow_joint: { trajectory: 0.2, goal: 0.1 }
-        $(var arm_name)_wrist_1_joint: { trajectory: 0.2, goal: 0.1 }
-        $(var arm_name)_wrist_2_joint: { trajectory: 0.2, goal: 0.1 }
-        $(var arm_name)_wrist_3_joint: { trajectory: 0.2, goal: 0.1 }
-      speed_scaling_interface_name: $(var speed_scaling_interface_name)
+      speed_scaling:
+        state_interface: $(var speed_scaling_interface_name)
+        # Setting the command interface currently would clash with the io_and_status_controller
+        # This will probably be changed in the future.
+        # command_interface: $(var arm_name)_speed_scaling/target_speed_fraction_cmd
 
   passthrough_trajectory_controller:
     ros__parameters:
@@ -188,6 +168,17 @@
         - $(var arm_name)_wrist_3_joint
       interface_name: velocity
 
+  forward_effort_controller:
+    ros__parameters:
+      joints:
+        - $(var arm_name)_shoulder_pan_joint
+        - $(var arm_name)_shoulder_lift_joint
+        - $(var arm_name)_elbow_joint
+        - $(var arm_name)_wrist_1_joint
+        - $(var arm_name)_wrist_2_joint
+        - $(var arm_name)_wrist_3_joint
+      interface_name: effort
+
   forward_position_controller:
     ros__parameters:
       joints:
@@ -197,6 +188,7 @@
         - $(var arm_name)_wrist_1_joint
         - $(var arm_name)_wrist_2_joint
         - $(var arm_name)_wrist_3_joint
+      interface_name: position
 
   force_mode_controller:
     ros__parameters:
@@ -217,6 +209,10 @@
     ros__parameters:
       tf_prefix: "$(var arm_name)_"
 
+  motion_primitive_forward_controller:
+    ros__parameters:
+      tf_prefix: "$(var arm_name)_"
+
   cartesian_compliance_controller:
     ros__parameters:
 
@@ -225,13 +221,15 @@
       # a grinding tool.  When you specify a target_wrench, i.e. some
       # additional forces that your robot should apply to its environment,
       # that target_wrench gets applied in this frame.
+      # end_effector_link: $(var arm_name)_tool0
       end_effector_link: $(var arm_name)_gripper_tip_link
 
       # This is usually the link directly before the first actuated joint.
       # All controllers will build a kinematic chain from this link up to
       # end_effector_link.  It's also the reference frame for the superposition
       # of error components in all controllers.
-      robot_base_link: $(var arm_name)_base_link
+      #robot_base_link: $(var arm_name)_base_link
+      robot_base_link: world
 
       # This is the URDF link of your sensor. Sensor signals are assumed
       # to be given in this frame.  It's important that this link is located
@@ -312,7 +310,8 @@
 
       # See the cartesian_compliance_controller
       end_effector_link:  $(var arm_name)_gripper_tip_link
-      robot_base_link:    $(var arm_name)_base_link
+      # robot_base_link:    $(var arm_name)_base_link
+      robot_base_link: world
       ft_sensor_ref_link: $(var arm_name)_tool0
       joints:
         - $(var arm_name)_shoulder_pan_joint
@@ -344,7 +343,8 @@
 
       # See the cartesian_compliance_controller
       end_effector_link: $(var arm_name)_gripper_tip_link
-      robot_base_link:   $(var arm_name)_base_link
+      # robot_base_link:   $(var arm_name)_base_link
+      robot_base_link: world
       joints:
         - $(var arm_name)_shoulder_pan_joint
         - $(var arm_name)_shoulder_lift_joint
@@ -374,7 +374,9 @@
   motion_control_handle:
     ros__parameters:
       end_effector_link:  $(var arm_name)_gripper_tip_link
-      robot_base_link:    $(var arm_name)_base_link
+      # end_effector_link:  $(var arm_name)_tool0
+      # robot_base_link:    $(var arm_name)_base_link
+      robot_base_link:    world
       ft_sensor_ref_link: $(var arm_name)_tool0
       joints:
         - $(var arm_name)_shoulder_pan_joint

@@ -17,6 +17,7 @@ precision_tool/tip_link:
   - precision_tool/right_finger
 base_fixture_tip_link:
   - base_fixture_cylinder
+  - base_fixture_head_base_link
 precision_tool_holder_link:
   - precision_tool_holder_base_link
 screw_tool_m3_holder_link:
@@ -26,10 +27,8 @@ screw_tool_m4_holder_link:
 suction_tool_holder_link:
   - suction_tool_holder_base_link
 screw_feeder_m3_outlet_link:
-  - screw_feeder_m3_front_side
   - screw_feeder_m3_gap
 screw_feeder_m4_outlet_link:
-  - screw_feeder_m4_front_side
   - screw_feeder_m4_gap
 workbench_holder_link:
   - workbench_table_top
@@ -40,4 +39,3 @@ tray_1_frame_1:
   - tray_1
 tray_1_frame_2:
   - tray_1
-  

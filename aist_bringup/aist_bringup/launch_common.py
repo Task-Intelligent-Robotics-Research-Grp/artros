@@ -11,35 +11,35 @@ DEVICE_PROPS = {
     # Arms
     'UR':
     {
-        'update_rate':              125,
-        'controllers_template':     PathJoinSubstitution(
+        'update_rate':               125,
+        'controllers_template':      PathJoinSubstitution(
                                          [FindPackageShare('aist_bringup'),
                                           'config', 'templates',
                                           'ur_controllers.yaml']),
-        'real_drivers_launch_file': PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'launch', 'inc',
-                                         'ur_real_drivers.launch.py']),
-        'ros2_control_file':        PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'urdf',
-                                         'ur.ros2_control.urdf.xacro']),
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'ur_extra_drivers.launch.py']),
+        'ros2_control_file':         PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'urdf',
+                                          'ur.ros2_control.urdf.xacro']),
     },
     'URe':
     {
-        'update_rate':              500,
-        'controllers_template':     PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'config', 'templates',
-                                         'ur_controllers.yaml']),
-        'real_drivers_launch_file': PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'launch', 'inc',
-                                         'ur_real_drivers.launch.py']),
-        'ros2_control_file':        PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'urdf',
-                                         'ur.ros2_control.urdf.xacro']),
+        'update_rate':               500,
+        'controllers_template':      PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'config', 'templates',
+                                          'ur_controllers.yaml']),
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'ur_extra_drivers.launch.py']),
+        'ros2_control_file':         PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'urdf',
+                                          'ur.ros2_control.urdf.xacro']),
     },
     'LBR':
     {
@@ -57,35 +57,42 @@ DEVICE_PROPS = {
     # Grippers
     'RobotiqDevices':
     {
-        'real_drivers_launch_file': PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'launch', 'inc',
-                                         'robotiq_devices.launch.py'])
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'robotiq_devices.launch.py'])
     },
     'RobotiqGripper':
     {
-        'gz_controllers_template':  PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'config', 'templates',
-                                         'gripper_controllers.yaml']),
-        'ros2_control_file':        PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'urdf',
-                                         'robotiq.ros2_control.urdf.xacro']),
+        'gz_controllers_template':   PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'config', 'templates',
+                                          'gripper_controllers.yaml']),
+        'ros2_control_file':         PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'urdf',
+                                          'robotiq.ros2_control.urdf.xacro']),
     },
     'DynamixelDevices':
     {
-        'real_drivers_launch_file': PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'launch', 'inc',
-                                         'dynamixel_devices.launch.py'])
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'dynamixel_devices.launch.py'])
     },
     'URioDevices':
     {
-        'real_drivers_launch_file': PathJoinSubstitution(
-                                        [FindPackageShare('aist_bringup'),
-                                         'launch', 'inc',
-                                         'ur_io_devices.launch.py'])
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'ur_io_devices.launch.py'])
+    },
+    'BarrettHand':
+    {
+        'extra_drivers_launch_file': PathJoinSubstitution(
+                                         [FindPackageShare('aist_bringup'),
+                                          'launch', 'inc',
+                                          'barrett_hand.launch.py'])
     },
 
     # Cameras
@@ -104,6 +111,19 @@ DEVICE_PROPS = {
                                   [FindPackageShare('aist_bringup'),
                                    'config', 'templates',
                                    'rgbd_camera_bridge.yaml']),
+    },
+    'PhoXiAreaCamera':
+    {
+        'launch_file':        PathJoinSubstitution(
+                                  [FindPackageShare('aist_phoxi_camera'),
+                                   'launch', 'launch.py']),
+        'key_of_id':          'id',
+        'cinfo_topic':        'color/camera_info',
+        'color_topic':        'color/image',
+        'gz_bridge_template': PathJoinSubstitution(
+                                  [FindPackageShare('aist_bringup'),
+                                   'config', 'templates',
+                                   'area_camera_bridge.yaml']),
     },
     'RealsenseCamera':
     {
@@ -181,11 +201,6 @@ def load_arm_config(arm_name):
     with open(filepath_from_url(
                   'package://aist_bringup/config/devices/arms.yaml')) as f:
         return yaml.safe_load(f)[arm_name]
-
-def load_gripper_config(gripper_name):
-    with open(filepath_from_url(
-                  'package://aist_bringup/config/devices/grippers.yaml')) as f:
-        return yaml.safe_load(f)[gripper_name]
 
 def declare_launch_arguments(args):
     return [DeclareLaunchArgument(arg['name'],

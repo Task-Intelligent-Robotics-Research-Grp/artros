@@ -1,0 +1,159 @@
+aist_collision_checker:
+  move_group_name: {
+    type: string,
+    read_only: true,
+    default_value: b_bot,
+    description: "The name of the moveit move_group of your robot \
+                  This parameter does not have a default value and \
+                  must be passed to the node during launch time."
+  }
+
+  monitored_planning_scene_topic: {
+    type: string,
+    read_only: true,
+    default_value: "/planning_scene",
+    description: "The name of the planning scene topic. \
+                  planning_scene_monitor::PlanningSceneMonitor::DEFAULT_PLANNING_SCENE_TOPIC"
+  }
+
+  planning_scene_publishing_frequency: {
+    type: double,
+    default_value: 25.0,
+    description: "Publishing frequency of planning scene",
+    validation: {
+      bounds<>: [1.0, 100.0]
+    }
+  }
+
+  joint_topic: {
+    type: string,
+    read_only: true,
+    default_value: "/joint_states",
+    description: "The topic on which joint states can be monitored"
+  }
+
+  check_octomap_collisions: {
+    type: bool,
+    read_only: true,
+    default_value: false,
+    description: "If true, the planning scene monitor also listens to octomap updates for collision checking."
+  }
+
+  is_primary_planning_scene_monitor: {
+    type: bool,
+    read_only: true,
+    default_value: true,
+    description: "If is_primary_planning_scene_monitor is set to true, \
+                  the Servo server's PlanningScene advertises the /get_planning_scene service, \
+                  which other nodes can use to get information about the planning environment. \
+                  If a different node in your system will be publishing the planning scene, \
+                  this should be set to false"
+  }
+
+############################# COLLISION MONITOR ################################
+
+  check_collisions: {
+    type: bool,
+    default_value: true,
+    description: "If true, servo will check for collision using the planning scene monitor."
+  }
+
+  self_collision_proximity_threshold: {
+    type: double,
+    default_value: 0.01,
+    description: "Start decelerating when a self-collision is this far [m]",
+    validation: {
+      gt<>: 0.0
+    }
+  }
+
+  scene_collision_proximity_threshold: {
+    type: double,
+    default_value: 0.02,
+    description: "Start decelerating when a collision is this far [m]",
+    validation: {
+      gt<>: 0.0
+    }
+  }
+
+  collision_check_rate: {
+    type: double,
+    default_value: 10.0,
+    description: "[Hz] Collision-checking can easily bog down a CPU if done too often. \
+                  Collision checking begins slowing down when nearer than a specified distance.",
+    validation: {
+      gt_eq<>: 0.0
+    }
+  }
+
+############################# SINGULARITY CHECKING #############################
+
+  lower_singularity_threshold: {
+    type: double,
+    default_value: 17.0,
+    description: "Start decelerating when the condition number hits this (close to singularity)",
+    validation: {
+      gt<>: 0.0
+    }
+  }
+
+  hard_stop_singularity_threshold: {
+    type: double,
+    default_value: 30.0,
+    description: "Stop when the condition number hits this",
+    validation: {
+      gt<>: 0.0,
+    }
+  }
+
+  leaving_singularity_threshold_multiplier: {
+    type: double,
+    default_value: 2.0,
+    description: "When 'lower_singularity_threshold' is triggered, \
+                  but we are moving away from singularity, move this many times faster \
+                  than if we were moving further into singularity",
+    validation: {
+      gt<>: 0.0
+    }
+  }
+
+  singularity_step_scale: {
+    type: double,
+    default_value: 0.01,
+    description: "The test vector towards singularity is scaled by this factor during singularity check",
+    validation: {
+      gt<>: 0.0
+    }
+  }
+
+############################### JOINT LIMITING #################################
+
+  halt_all_joints_in_joint_mode: {
+    type: bool,
+    default_value: true,
+    description: "Halt all joints in joint mode, else halt only the joints at their limit"
+  }
+
+  halt_all_joints_in_cartesian_mode: {
+    type: bool,
+    default_value: true,
+    description: "Halt all joints in cartesian mode, else halt only the joints at their limit"
+  }
+
+  joint_limit_margins: {
+    type: double_array,
+    default_value: [0.1],
+    description: "Added as a buffer to joint variable position bounds [in that joint variable's respective units]. Can be of size 1, which applies the margin to all joints, or the same size as the number of degrees of freedom of the active joint group. If moving quickly, make these values larger.",
+    validation: {
+      lower_element_bounds<>: 0.0
+    }
+  }
+
+  override_velocity_scaling_factor: {
+    type: double,
+    default_value: 0.0,
+    description: "Scaling factor when servo overrides the velocity (e.g, near singularities)",
+    validation: {
+      bounds<>: [0.0, 1.0]
+    }
+  }
