@@ -1,9 +1,6 @@
 cmake_minimum_required(VERSION 3.14.4)
 project(aist_filters)
 
-find_package(ros2_control_cmake REQUIRED)
-set_compiler_options()
-
 if(NOT CMAKE_C_STANDARD)
   set(CMAKE_C_STANDARD 99)
 endif()
@@ -17,48 +14,25 @@ endif()
 #######################
 #  Find dependencies  #
 #######################
-# find_package(ament_cmake_auto REQUIRED)
-# ament_auto_find_build_dependencies()
-find_package(ament_cmake REQUIRED)
-find_package(generate_parameter_library REQUIRED)
-find_package(pluginlib REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(geometry_msgs REQUIRED)
-find_package(filters REQUIRED)
-find_package(control_toolbox REQUIRED)
-find_package(aist_utility REQUIRED)
+find_package(ament_cmake_auto REQUIRED)
+ament_auto_find_build_dependencies()
+
+find_package(Eigen3 REQUIRED)
+find_package(eigen3_cmake_module REQUIRED)
 
 ###########
 #  Build  #
 ###########
 include_directories(
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
+  ${EIGEN3_INCLUDE_DIRS}
 )
 
-generate_parameter_library(
-  butterworth_filter_parameters
-    src/butterworth_filter_parameters.yaml
-)
-
-add_library(
-  butterworth_filter SHARED
+ament_auto_add_library(
+  ${PROJECT_NAME} SHARED
     src/butterworth_filter.cpp)
 
-target_include_directories(
-  butterworth_filter INTERFACE
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
-)
-
-target_link_libraries(
-  butterworth_filter PUBLIC
-    rclcpp::rclcpp
-    butterworth_filter_parameters
-    ${geometry_msgs_TARGETS}
-    ${filters_TARGETS}
-    ${aist_utility_TARGETS}
-)
+pluginlib_export_plugin_description_file(${PROJECT_NAME} ${PROJECT_NAME}.xml)
 
 ##########
 #  Test  #
@@ -80,33 +54,17 @@ target_link_libraries(
 #############
 #  Install  #
 #############
-pluginlib_export_plugin_description_file(filters ${PROJECT_NAME}.xml)
-
-install(
-  DIRECTORY   include/
-  DESTINATION include/${PROJECT_NAME}
-)
-
-install(
-  TARGETS butterworth_filter butterworth_filter_parameters
-  EXPORT  export_${PROJECT_NAME}
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
-  RUNTIME DESTINATION lib
-)
-
-ament_export_targets(
-  export_${PROJECT_NAME} HAS_LIBRARY_TARGET
-)
-
-ament_export_dependencies(
-  filters
-  pluginlib
-  rclcpp
-  aist_utility
-)
-
-ament_package()
-# ament_auto_package(
-#   USE_SCOPED_HEADER_INSTALL_DIR
+# install(
+#   DIRECTORY   include/
+#   DESTINATION include/${PROJECT_NAME}
 # )
+
+# install(
+#   TARGETS ${PROJECT_NAME} ${PROJECT_NAME}_parameters
+#   EXPORT  export_${PROJECT_NAME}
+#   ARCHIVE DESTINATION lib
+#   LIBRARY DESTINATION lib
+#   RUNTIME DESTINATION lib
+# )
+
+ament_auto_package(USE_SCOPED_HEADER_INSTALL_DIR)

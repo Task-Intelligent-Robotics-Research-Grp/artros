@@ -106,9 +106,9 @@
           name: butterworth_filter
           type: aist_filters/ButterworthFilterWrench
           params:
-            update_rate: $(var update_rate)
-            cutoff:      50.0
-            half_order:  2
+            sampling_frequency: $(var update_rate)
+            cutoff_frequencey:  50.0
+            half_order:         2
 
   joint_trajectory_controller:
     ros__parameters:
