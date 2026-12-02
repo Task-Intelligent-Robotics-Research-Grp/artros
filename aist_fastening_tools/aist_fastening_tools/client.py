@@ -31,16 +31,16 @@
 # ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 #
-from rclpy.callback_groups       import MutuallyExclusiveCallbackGroup
-from action_msgs.msg             import GoalStatus
-from std_msgs.msg                import Bool
-from control_msgs.msg            import GripperCommand as GripperCommandMsg
-from control_msgs.action         import GripperCommand
-from aist_msgs.action            import ScrewToolCommand, SuctionToolCommand
-from task_wrappers.action_client import SimpleActionClient
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from action_msgs.msg       import GoalStatus
+from std_msgs.msg          import Bool
+from control_msgs.msg      import GripperCommand as GripperCommandMsg
+from control_msgs.action   import GripperCommand
+from aist_msgs.action      import ScrewToolCommand, SuctionToolCommand
+from task_wrappers         import SimpleActionClient
 
-from rclpy.node                  import Node
-from typing                      import Optional
+from rclpy.node            import Node
+from typing                import Optional
 
 #************************************************************************
 #  class SuctionTool                                                    *
@@ -122,7 +122,7 @@ class SuctionTool(SimpleActionClient):
                    timeout_sec=timeout_sec)
 
     def postgrasp(self)-> None:
-        self.pregrasp()
+        self._suck_command(True, min_period=0.0, timeout_sec=0.0)
 
     def release(self, *, timeout_sec: Optional[float]=None):
         return self._suck_command(
@@ -288,7 +288,7 @@ class ScrewTool(SuctionTool):
                                    timeout_sec=timeout_sec)
 
     def pregrasp(self)-> None:
-        self._screw_command(self.parameters['speed'], timeout_sec=0.0)
+        self._screw_command(self.parameters['grasp_speed'], timeout_sec=0.0)
         super().pregrasp()
 
     def grasp(self, *, timeout_sec: Optional[float]=0.0):
@@ -299,7 +299,7 @@ class ScrewTool(SuctionTool):
         return status, result
 
     def postgrasp(self)-> None:
-        self._screw_tool.cancel_goal()
+        self._screw_command(0.0, timeout_sec=0.0)
         super().postgrasp()
 
     def release(self, *, timeout_sec: Optional[float]=0.0):
@@ -310,8 +310,9 @@ class ScrewTool(SuctionTool):
         return self._screw_tool.wait(timeout_sec=timeout_sec)
 
     def grasped(self, *, timeout_sec: Optional[float]=None)-> bool:
-        _, result = self.wait(timeout_sec=timeout_sec)
-        return result.suctioned
+        return super().grasped(timeout_sec=timeout_sec)
+        # _, result = self.wait(timeout_sec=timeout_sec)
+        # return result.suctioned
 
     def cancel_goal(self)-> None:
         """ Cancel the latest motion command sent to the gripper.
@@ -363,11 +364,11 @@ class PrecisionTool(SimpleActionClient):
 
     @property
     def base_link(self)-> str:
-        return self._name + '_base_link'
+        return self._name + '/base_link'
 
     @property
     def tip_link(self)-> str:
-        return self._name + '_tip_link'
+        return self._name + '/tip_link'
 
     @property
     def parameters(self)-> dict:
@@ -379,7 +380,7 @@ class PrecisionTool(SimpleActionClient):
                                         params.items()))
 
     def pregrasp(self)-> None:
-        self.release(timeout_sec=0.0)
+        self.release()
 
     def grasp(self, *, timeout_sec: Optional[float]=None):
         """ Grasp an object with the gripper.

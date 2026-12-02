@@ -33,11 +33,14 @@
 #
 # Author: Toshio Ueshiba
 #
-from rclpy.node                  import Node
-from rclpy.callback_groups       import MutuallyExclusiveCallbackGroup
-from task_wrappers.action_server import ActionServer
-from task_wrappers.action_client import GroupedSimpleActionClient
-from aist_msgs.action            import Sweep
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from task_wrappers         import ActionServer, GroupedSimpleActionClient
+from aist_msgs.action      import Sweep
+
+from rclpy.node            import Node
+from rclpy.action.server   import ServerGoalHandle
+from geometry_msgs.msg     import PoseStamped
+from collections.abc       import Sequence
 
 #*********************************************************************
 #  class SweepTaskClient                                             *
@@ -48,9 +51,13 @@ class SweepTaskClient(GroupedSimpleActionClient):
                          callback_group=MutuallyExclusiveCallbackGroup(),
                          group_field='robot_name')
 
-    def send_goal(self, robot_name, pose, sweep_length, sweep_offset,
-                  approach_offset, departure_offset, speed_fast, speed_slow,
-                  *, timeout_sec=0.0):
+    def send_goal(self, robot_name: str, pose: PoseStamped,
+                  sweep_length: float,
+                  sweep_offset: Sequence[float],
+                  approach_offset: Sequence[float],
+                  departure_offset: Sequence[float],
+                  speed_fast: float, speed_slow: float,
+                  *, timeout_sec: float|None=0.0):
         return super().send_goal(Sweep.Goal(robot_name=robot_name, pose=pose,
                                             sweep_length=sweep_length,
                                             sweep_offset=sweep_offset,
@@ -65,47 +72,47 @@ class SweepTaskClient(GroupedSimpleActionClient):
 #  class SweepTaskServer                                             *
 #*********************************************************************
 class SweepTaskServer(ActionServer):
-    def __init__(self, node, server_ns='sweep'):
+    def __init__(self, node: Node, server_ns: str='sweep'):
         super().__init__(node, Sweep, server_ns, self._execute_cb,
                          callback_group=MutuallyExclusiveCallbackGroup(),
                          group_field='robot_name')
 
-    def _execute_cb(self, goal_handle):
-        request = goal_handle.request
-        node    = self.node
-        stop    = lambda: node.stop(request.robot_name)
-        # [1] Move stage: Go to approach pose.
+    def _execute_cb(self, goal_handle: ServerGoalHandle):
+        goal = goal_handle.request
+        node = self.node
+        stop = lambda: node.stop(goal.robot_name)
+
+        # [1] 'move' stage: Go to approach pose.
         with ActionServer.Stage(self, goal_handle, 'move', stop) as stage:
-            success = node.go_to_pose_goal(request.robot_name, request.pose,
-                                           request.approach_offset,
-                                           request.speed_fast)
+            success = node.go_to_pose_goal(goal.robot_name, goal.pose,
+                                           goal.approach_offset,
+                                           goal.speed_fast)
             if not success:
                 raise ActionServer.Error('Failed to go to approach pose',
                                          stage=stage.name)
 
-        # [2] Approach stage: Go to sweep pose.
+        # [2] 'approach' stage: Go to sweep pose.
         with ActionServer.Stage(self, goal_handle, 'approach', stop) as stage:
-            success = node.go_to_pose_goal(request.robot_name, request.pose,
-                                           request.sweep_offset,
-                                           request.speed_slow)
+            success = node.go_to_pose_goal(goal.robot_name, goal.pose,
+                                           goal.sweep_offset, goal.speed_slow)
             if not success:
                 raise ActionServer.Error('Failed to go to sweep pose',
                                          stage=stage.name)
 
-        # [3] Sweep stage: Sweep the object.
+        # [3] 'sweep' stage: Sweep the object.
         with ActionServer.Stage(self, goal_handle, 'sweep', stop) as stage:
-            offset = list(request.sweep_offset)
-            offset[1] += request.sweep_length
-            success = node.go_to_pose_goal(request.robot_name, request.pose,
-                                           offset, request.speed_fast)
+            offset = list(goal.sweep_offset)
+            offset[1] += goal.sweep_length
+            success = node.go_to_pose_goal(goal.robot_name, goal.pose,
+                                           offset, goal.speed_fast)
             if not success:
                 raise ActionServer.Error('Failed to sweep', stage=stage.name)
 
-        # [4] Depart stage: Go back to departure pose.
+        # [4] 'depart' stage: Go back to departure pose.
         with ActionServer.Stage(self, goal_handle, 'depart', stop) as stage:
-            success = node.go_to_pose_goal(request.robot_name, request.pose,
-                                           request.departure_offset,
-                                           request.speed_fast)
+            success = node.go_to_pose_goal(goal.robot_name, goal.pose,
+                                           goal.departure_offset,
+                                           goal.speed_fast)
             if not success:
                 raise ActionServer.Error('Failed to go to departure pose',
                                          stage=stage.name)
@@ -118,7 +125,7 @@ class SweepTaskServer(ActionServer):
 #  class SweepTask                                                      *
 #************************************************************************
 class SweepTask(SweepTaskClient):
-    def __init__(self, node, server_ns='sweep'):
+    def __init__(self, node: Node, server_ns: str='sweep'):
         super().__init__(node, server_ns)
         self._server = SweepTaskServer(node, server_ns)
         self.wait_for_server()

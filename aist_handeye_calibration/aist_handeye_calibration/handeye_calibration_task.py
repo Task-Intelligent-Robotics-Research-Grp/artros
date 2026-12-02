@@ -35,10 +35,9 @@
 #
 import time, copy
 import numpy as np
-from rclpy.callback_groups       import MutuallyExclusiveCallbackGroup
-from aist_msgs.action            import HandEyeCalibration
-from task_wrappers.action_server import ActionServer
-from task_wrappers.action_client import SimpleActionClient
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from aist_msgs.action      import HandEyeCalibration
+from task_wrappers         import ActionServer, SimpleActionClient
 
 #*********************************************************************
 #  class HandEyeCalibrationTaskClient                                *
@@ -122,7 +121,7 @@ class HandEyeCalibrationTaskServer(ActionServer):
 
         # [Final] Goal succeeded.
         goal_handle.succeed()
-        return Sweep.Result(stage='')
+        return HandEyeCalibration.Result(stage='')
 
     def _visit_subposes_and_take_samples(self, goal_handle, keypose,
                                          keypose_num):

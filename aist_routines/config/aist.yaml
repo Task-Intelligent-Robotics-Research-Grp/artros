@@ -70,7 +70,6 @@ assembly:
   ros__parameters:
     reference_frame:    workspace_center
     moveit_eef_step:    0.002
-    initial_robot_name: b_bot
     initial_axis:       1
     initial_speed:      1.0
     setting_urls:
@@ -129,3 +128,7 @@ hmi_demo:
     graspability_client:
       marker_lifetime: 0      # in seconds. Zero means forever.
       marker_scale:    0.004
+    request_help:
+      period:                0.1
+      screen_frame_id:       virtual_screen
+      initial_screen_height: 0.818

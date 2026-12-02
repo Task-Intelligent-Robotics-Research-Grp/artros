@@ -217,7 +217,7 @@ precision_tool_controller:
 #############
 a_bot_camera:
   ros__parameters:
-    serial_no:       "636203005853"
+    serial_no:       "244222075971"
     camera_name:     a_bot_camera       # required for prefix of frame IDs
     usb_port_id:     ""
     device_type:     ""
@@ -235,20 +235,21 @@ a_bot_camera:
       enable: true
 
     rgb_camera:
-      color_profile: "640x480x30"
+      color_profile: "640x360x60"
     depth_module:
-      depth_profile: "640x480x30"  # D405, D435
-      infra_profile: "848x480x60"  # D405, D435
-    coded_light_depth_sensor:
-      depth_profile: "640x480x30"  # SR305
-      infra_profile: "640x480x30"  # SR305
+      depth_profile: "640x360x60"  # D405, D435
+      infra_profile: "640x360x60"  # D435
+    #  infra_profile: "848x480x60"  # D405
+    # coded_light_depth_sensor:
+    #   depth_profile: "640x480x30"  # SR305
+    #   infra_profile: "640x480x30"  # SR305
 
-    pointcloud:
-      enable:                  false
-      stream_filter:           RS2_STREAM_COLOR  # RS2_STREAM_ANY
-      stream_index_filter:     0
-      allow_no_texture_points: false
-      ordered_pc:              false
+    # pointcloud:
+    #   enable:                  false
+    #   stream_filter:           RS2_STREAM_COLOR  # RS2_STREAM_ANY
+    #   stream_index_filter:     0
+    #   allow_no_texture_points: false
+    #   ordered_pc:              false
 
     publish_tf:              true
     tf_publish_rate:         0.0  # 0 - static transform
@@ -267,7 +268,7 @@ a_bot_camera:
 
 b_bot_camera:
   ros__parameters:
-    serial_no:       "636203005303"
+    serial_no:       "242322073523"
     camera_name:     b_bot_camera       # required for prefix of frame IDs
     usb_port_id:     ""
     device_type:     ""
@@ -285,20 +286,21 @@ b_bot_camera:
       enable: true
 
     rgb_camera:
-      color_profile: "640x480x30"
+      color_profile: "640x360x60"
     depth_module:
-      depth_profile: "640x480x30"  # D405, D435
-      infra_profile: "848x480x60"  # D405, D435
-    coded_light_depth_sensor:
-      depth_profile: "640x480x30"  # SR305
-      infra_profile: "640x480x30"  # SR305
+      depth_profile: "640x360x60"  # D405, D435
+      infra_profile: "640x360x60"  # D435
+    #  infra_profile: "848x480x60"  # D405
+    # coded_light_depth_sensor:
+    #   depth_profile: "640x480x30"  # SR305
+    #   infra_profile: "640x480x30"  # SR305
 
-    pointcloud:
-      enable:                  false
-      stream_filter:           RS2_STREAM_COLOR  # RS2_STREAM_ANY
-      stream_index_filter:     0
-      allow_no_texture_points: false
-      ordered_pc:              false
+    # pointcloud:
+    #   enable:                  false
+    #   stream_filter:           RS2_STREAM_COLOR  # RS2_STREAM_ANY
+    #   stream_index_filter:     0
+    #   allow_no_texture_points: false
+    #   ordered_pc:              false
 
     publish_tf:              true
     tf_publish_rate:         0.0  # 0 - static transform
@@ -318,12 +320,15 @@ b_bot_camera:
 a_motioncam:
   ros__parameters:
     id:                          LTR-066
-#    id:                          InstalledExamples-demo-example
     trigger_mode:                0  # 0: Freerun, 1: Software, 2: Hardware
     intensity_scale:             0.5
     rate:                        20.0
     motioncam:
       operation_mode:            1  # 0: None, 1: Camera, 2: Scanner, 3: Mode2D
+      early_transfer:            0  # 0: Off, 1: ColorCameraImage
+    motioncam_camera_mode:
+      camera_coding_strategy:    2  # 1: Normal, 2: Interreflections, 4: Sparse
+      output_topology:           1  # 1: IrregularGrid, 2: Raw, 3: RegularGrid
     processing_settings:
       normals_estimation_radius: 2
     output_settings:

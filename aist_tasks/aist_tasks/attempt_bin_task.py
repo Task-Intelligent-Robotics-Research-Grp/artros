@@ -33,15 +33,15 @@
 #
 # Author: Toshio Ueshiba
 #
-from rclpy.node                  import Node
-from rclpy.callback_groups       import MutuallyExclusiveCallbackGroup
-from action_msgs.msg             import GoalStatus
-from geometry_msgs.msg           import PoseStamped
-from aist_msgs.action            import AttemptBin
-from task_wrappers.action_client import GroupedSimpleActionClient
-from task_wrappers.action_server import ActionServer
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from action_msgs.msg       import GoalStatus
+from geometry_msgs.msg     import PoseStamped
+from aist_msgs.action      import AttemptBin
+from task_wrappers         import GroupedSimpleActionClient, ActionServer
 
-from typing                      import Optional
+from rclpy.node            import Node
+from rclpy.action.server   import ServerGoalHandle
+from geometry_msgs.msg     import Point, PoseArray
 
 #*********************************************************************
 #  class AttemptBinTaskClient                                        *
@@ -53,7 +53,7 @@ class AttemptBinTaskClient(GroupedSimpleActionClient):
                          group_field='robot_name')
 
     def send_goal(self, robot_name: str, bin_id: str, pick_all: bool,
-                  max_attempts: int, *, timeout_sec: Optional[float]=0.0):
+                  max_attempts: int, *, timeout_sec: float|None=0.0):
         return super().send_goal(AttemptBin.Goal(robot_name=robot_name,
                                                  bin_id=bin_id,
                                                  pick_all=pick_all,
@@ -70,19 +70,21 @@ class AttemptBinTaskServer(ActionServer):
                          callback_group=MutuallyExclusiveCallbackGroup(),
                          group_field='robot_name')
 
-    def _execute_cb(self, goal_handle):
-        def _is_eye_on_hand(robot_name, camera_name):
+    def _execute_cb(self, goal_handle: ServerGoalHandle):
+        def _is_eye_on_hand(robot_name: str, camera_name: str):
             return camera_name == robot_name + '_camera'
 
-        request              = goal_handle.request
-        node                 = self.node
-        stop                 = lambda: node.stop(request.robot_name)
-        pick_or_place_cancel = lambda: node.pick_or_place_cancel_goal(
-                                           request.robot_name)
+        goal                      = goal_handle.request
+        node                      = self.node
+        stop                      = lambda: node.stop(goal.robot_name)
+        cancel_pick_or_place      = lambda: node.pick_or_place_task \
+                                                .cancel_goal(goal.robot_name)
+        cancel_pick_or_place_tool = lambda: node.pick_or_place_tool_task \
+                                                .cancel_goal(goal.robot_name)
 
-        bin_props = node.bin_props.get(request.bin_id)
+        bin_props = node.bin_props.get(goal.bin_id)
         if not bin_props:
-            raise ActionServer.Error('unknown bin_id[%s]' % request.bin_id,
+            raise ActionServer.Error('unknown bin_id[%s]' % goal.bin_id,
                                      stage='')
         part_id    = bin_props['part_id']
         part_props = node.part_props.get(part_id)
@@ -90,38 +92,37 @@ class AttemptBinTaskServer(ActionServer):
             raise ActionServer.Error('unknown part_id[%s]' % part_id,
                                      stage='')
 
-        tool_name = part_props['gripper_name']
-        if node.gripper(request.robot_name).name != gripper_name:
-            # [1] 'pick_tool' stage: Pick suction tool.
-            with ActionServer.Stage(self, goal_handle, 'pick_tool') as stage:
-                status, result = node.pick_tool(request.robot_name, tool_name)
-                if status is GoalStatus.STATUS_ABORTED:
-                    raise ActionServer.Error('Failed to pick tool!',
-                                             stage=stage.extend_name(
-                                                       result.stage))
+        # [1] 'pick_tool' stage: Pick tool requested for the part.
+        with ActionServer.Stage(self, goal_handle, 'pick_tool',
+                                cancel_pick_or_place_tool) as stage:
+            status, result = node.pick_tool(goal.robot_name,
+                                            part_props['gripper_name'])
+            if status is GoalStatus.STATUS_ABORTED:
+                raise ActionServer.Error('Failed to pick tool!',
+                                         stage=stage.extend_name(
+                                             result.stage))
 
         # [2] 'go_home' stage: Go to home pose.
         with ActionServer.Stage(self, goal_handle, 'go_home', stop) as stage:
-            success = node.go_to_named_pose(request.robot_name, 'home')
+            success = node.go_to_named_pose(goal.robot_name, 'home')
             if not success:
                 raise ActionServer.Error('Failed to go home', stage=stage.name)
 
-        fine_parameters = False  # Use default graspability parameters
-        pick_poses      = []
-        fail_poses      = []
-        place_offset    = 0.020
+        use_fine_parameters = False  # Use default graspability parameters
+        pick_poses          = None
+        processed_poses     = []
+        place_offset        = 0.020
 
         while True:
             # If no graspability poses available, search for them.
             if not pick_poses:
-                if _is_eye_on_hand(request.robot_name,
-                                   part_props['camera_name']):
+                if _is_eye_on_hand(goal.robot_name, part_props['camera_name']):
                     # [3] 'move_camera' stage: Go to pose for capturing bin.
                     #     Move to 0.15m above the bin if the camera is mounted
                     #     on the robot.
                     with ActionServer.Stage(self, goal_handle, 'move_camera',
                                             stop) as stage:
-                        success = node.go_to_frame(request.robot_name,
+                        success = node.go_to_frame(goal.robot_name,
                                                    bin_props['name'],
                                                    (0, 0, 0.15))
                         if not success:
@@ -130,176 +131,189 @@ class AttemptBinTaskServer(ActionServer):
 
                 # [4] 'search' stage: Search for graspabilities.
                 with ActionServer.Stage(self, goal_handle, 'search') as stage:
-                    status, result = node.search_bin(request.bin_id,
-                                                     fine_parameters)
+                    status, result = node.search_bin(goal.bin_id,
+                                                     use_fine_parameters)
                     if status is GoalStatus.STATUS_ABORTED:
                         raise ActionServer.Error(
                             'Failed to search graspabilities',
                             stage=stage.name)
+                    self.logger.info('--- AttemptBin: found %d pick pose(s) ---'
+                                     % len(result.graspabilities.poses.poses))
                     pick_poses = result.graspabilities.poses
+                    #processed_poses = []
 
             # [5] 'pick' stage: Pick a part at a pose selected from pick_poses.
             with ActionServer.Stage(self, goal_handle, 'pick',
-                                    pick_or_place_cancel) as stage:
+                                    cancel_pick_or_place) as stage:
                 # Attempt only once if fine graspability parameters are used.
-                status, result, pose = self._attempt_pick(
-                                           request.robot_name, part_id,
-                                           pick_poses, fail_poses,
-                                           1 if fine_parameters else \
-                                           request.max_attempts)
-                if not fine_parameters:
-                    if status in (GoalStatus.STATUS_ABORTED,
-                                  GoalStatus.STATUS_UNKNOWN):
-                        self.logger.warn('--- AttemptBin: failed stage[%s], switch to fine parameters'
-                                         % stage.name)
-                        fine_parameters = True
-                        pick_poses      = []
-                        fail_poses      = []
-                elif status is GoalStatus.STATUS_ABORTED:
-                    self.logger.warn('--- AttemptBin: aborted stage[%s] under fine parameters'
-                                     % stage.name)
-                    fine_parameters = False
-                    pick_poses      = []
-                    fail_poses      = []
-                    raise ActionServer.Error('Failed to pick',
+                status, result = self._attempt_pick(
+                                     goal, pick_poses, processed_poses,
+                                     1 if use_fine_parameters else \
+                                     goal.max_attempts)
+                if use_fine_parameters and status is GoalStatus.STATUS_ABORTED:
+                    self.logger.warn('--- AttemptBin: failed to pick under fine parameters ---')
+                    raise ActionServer.Error('Failed to pick', processed_poses,
                                              stage=stage.extend_name(
-                                                 result.stage),
-                                             pose=pose)
-                elif status is GoalStatus.STATUS_UNKNOWN:  # no poses remained
-                    self.logger.warn('--- AttemptBin: finished stage[%s] with status[%d], break'
-                                     % (stage.name, status))
-                    break
+                                                       result.stage))
 
-            if status is GoalStatus.STATUS_SUCCEEDED:
+            if status is GoalStatus.STATUS_SUCCEEDED:  # pick succeeded
                 # [6] 'place' stage: Begin placing and wait until reaching
                 #     approach pose.
                 with ActionServer.Stage(self, goal_handle, 'place',
-                                        pick_or_place_cancel) as stage:
+                                        cancel_pick_or_place) as stage:
                     # Place the picked part (not wait).
-                    node.place_at_frame(request.robot_name, part_id,
+                    node.place_at_frame(goal.robot_name, part_id,
                                         part_props['destination'],
                                         offset=(0.0, place_offset, 0.0),
                                         timeout_sec=0.0)
-                    place_offset = -place_offset
+                    place_offset        = -place_offset
+                    use_fine_parameters = False
+                    processed_poses     = []
 
-                    if _is_eye_on_hand(request.robot_name,
+                    if _is_eye_on_hand(goal.robot_name,
                                        part_props['camera_name']):
                         # Wait until placing finished.
-                        status, result = node \
-                                        .pick_or_place_wait(request.robot_name)
+                        status, result = node.pick_or_place_task \
+                                             .wait(goal.robot_name)
                         if status is GoalStatus.STATUS_ABORTED:
                             raise ActionServer.Error('Failed to place',
                                                      stage=stage.extend_name(
                                                                result.stage))
-                        pick_poses = []
+                        pick_poses = None  # Force searching for pick poses.
                     else:
-                        node.pick_or_place_wait(request.robot_name,
-                                                target_stage='approach')
+                        node.pick_or_place_task.wait(goal.robot_name,
+                                                     target_stage='approach')
 
                         # Search graspabilities for the next trial.
-                        status, result = node.search_bin(request.bin_id,
-                                                         fine_parameters)
+                        status, result = node.search_bin(goal.bin_id,
+                                                         use_fine_parameters)
                         if status is GoalStatus.STATUS_ABORTED:
                             raise ActionServer.Error(
                                 'Failed to search graspabilities',
                                 stage=stage.name)
                         pick_poses = result.graspabilities.poses
-
                         # Wait until placing finished.
-                        status, result = node \
-                                        .pick_or_place_wait(request.robot_name)
+                        status, result = node.pick_or_place_task \
+                                             .wait(goal.robot_name)
                         if status is GoalStatus.STATUS_ABORTED:
                             raise ActionServer.Error('Failed to place',
                                                      stage=stage.extend_name(
                                                                result.stage))
+            elif status is GoalStatus.STATUS_UNKNOWN:  # no poses remained
+                if not use_fine_parameters:
+                    self.logger.warn('--- AttemptBin: No poses remained under noraml parameters. Switch to fine parameters')
+                    use_fine_parameters = True
+                    pick_poses          = None  # Force searching.
+                    processed_poses     = []    # Discard processed poses.
+                else:
+                    self.logger.warn('--- AttemptBin: No poses remained under fine parameters. Finish picking.')
+                    break
+            else:  # GoalStatus.STATUS_ABORTED: returned from error handler
+                if not processed_poses:
+                    use_fine_parameters = False
+                    pick_poses          = None  # force searching.
 
-            if not request.pick_all:
+            if not goal.pick_all:
                 break
 
         # [7] 'go_back_home' stage: Go back to home pose.
         with ActionServer.Stage(self, goal_handle, 'go_back_home',
                                 stop) as stage:
-            success = node.go_to_named_pose(request.robot_name, 'home')
+            success = node.go_to_named_pose(goal.robot_name, 'home')
             if not success:
                 raise ActionServer.Error('Failed to go back home',
                                          stage=stage.name)
 
+        if goal.pick_all:
+            # [8] 'place_tool' stage: Place tool.
+            with ActionServer.Stage(self, goal_handle, 'place_tool',
+                                    cancel_pick_or_place_tool) as stage:
+                status, result = node.place_tool(goal.robot_name)
+                if status is GoalStatus.STATUS_ABORTED:
+                    raise ActionServer.Error('Failed to place tool!',
+                                             stage=stage.extend_name(
+                                                 result.stage))
+
+            # [9] 'go_back_home_again' stage: Go back to home pose again.
+            with ActionServer.Stage(self, goal_handle, 'go_back_home_again',
+                                    stop) as stage:
+                success = node.go_to_named_pose(goal.robot_name, 'home')
+                if not success:
+                    raise ActionServer.Error('Failed to go back home again!',
+                                             stage=stage.name)
+
         goal_handle.succeed()
         return AttemptBin.Result(stage='')
 
-    def _attempt_pick(self, robot_name, part_id, pick_poses, fail_poses,
-                      max_attempts):
+    def _attempt_pick(self, goal, pick_poses: PoseArray,
+                      processed_poses: list[PoseStamped], max_attempts: int):
         """ Repeat until a part successfully picked.
 
         Args:
-          robot_name:   Robot name.
-          part_id:      ID of part to be picked.
-          pick_poses:   Poses of candidate picking points.
-          fail_poses:   Poses of picking points already failed.
-          max_attempts: Maximum number of picking attempts.
+          goal:            Goal request of this action.
+          pick_poses:      Poses of candidate picking points.
+          processed_poses: Poses of picking points already processed.
+          max_attempts:    Maximum number of picking attempts.
 
         Returns:
-          Tuple of GoalStatus and Result of picking,
+          Tuple of GoalStatus and Result of the action.
         """
-        def _is_close_to_fail_poses(pose, tolerance=0.005):
-            def _is_close_to_fail_pose(pose, fail_pose, tolerance):
-                position      = pose.pose.position
-                fail_position = fail_pose.pose.position
-                return abs(position.x - fail_position.x) < tolerance and \
-                       abs(position.y - fail_position.y) < tolerance and \
-                       abs(position.z - fail_position.z) < tolerance
 
-            for fail_pose in fail_poses:
-                if _is_close_to_fail_pose(pose, fail_pose, tolerance):
+        def _is_close_to_processed_poses(pose: PoseStamped,
+                                         tolerance: float=0.005):
+            def _is_close_to(p: Point, q: Point, tolerance: float):
+                return abs(p.x - q.x) < tolerance and \
+                       abs(p.y - q.y) < tolerance and \
+                       abs(p.z - q.z) < tolerance
+
+            for processed_pose in processed_poses:
+                if _is_close_to(pose.pose.position,
+                                processed_pose.pose.position, tolerance):
                     return True
             return False
 
         # Attempt to pick the item.
-        node = self.node
-        pose = None
+        part_id   = self.node.bin_props[goal.bin_id]['part_id']
         nattempts = 0
         for p in pick_poses.poses:
             pose = PoseStamped(header=pick_poses.header, pose=p)
-            if _is_close_to_fail_poses(pose):
+            if _is_close_to_processed_poses(pose):
+                processed_poses.append(pose)
                 continue
+            processed_poses.append(pose)
 
             # Perform picking.
-            status, result = node.pick(robot_name, part_id, pose)
+            status, result = self.node.pick(goal.robot_name, part_id, pose)
 
-            # A. Pick succeeded.
+            # [A] Pick succeeded.
             if status is GoalStatus.STATUS_SUCCEEDED:
-                return status, result, pose
+                return status, result
 
-            # B. Pick failed.
+            # [B] Pick failed.
             elif status is GoalStatus.STATUS_ABORTED:
-                # B-1. Error in moving to approach or pick pose.
+                # [B-1] Error in moving to approach or pick pose.
                 if result.stage in ('move', 'approach'):
-                    fail_poses.append(pose)
+                    pass
 
-                # B-2. Error in departing from pick pose.
+                # [B-2] Error in departing from pick pose.
                 elif result.stage == 'depart':
-                    return status, result, pose
+                    return status, result
 
-                # B-3. Error in grasping.
+                # [B-3] Error in veryfying success of grasp.
                 elif result.stage == 'verify':
-                    fail_poses.append(pose)
                     nattempts += 1
                     if nattempts == max_attempts:
-                        return status, result, pose
+                        return status, result
 
-            # C. Pick canceled.
-            elif status is GoalStatus.STATUS_CANCELED:
-                return status, result, pose
-
-        # Here, no graspability poses remained or max_attempts attained.
-        return GoalStatus.STATUS_UNKNOWN, None, pose
+        # Here, no candidate picking points remained.
+        return GoalStatus.STATUS_UNKNOWN, None
 
 
 #************************************************************************
 #  class AttemptBinTask                                                 *
 #************************************************************************
 class AttemptBinTask(AttemptBinTaskClient):
-    def __init__(self, node, server_ns='attempt_bin'):
+    def __init__(self, node: Node, server_ns: str='attempt_bin'):
         super().__init__(node, server_ns)
         self._server = AttemptBinTaskServer(node, server_ns)
         self.wait_for_server()

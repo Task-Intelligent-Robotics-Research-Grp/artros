@@ -36,8 +36,9 @@
 from geometry_msgs.msg import PoseStamped
 from action_msgs.msg   import GoalStatus
 from aist_tasks        import (RequestHelpTask, SweepTask,
-                               ErrorRecoveryBySweepTask)
-from aist_routines     import KittingRoutines
+                               ErrorRecoveryBySweepTask, AttemptBinTask)
+from aist_msgs.msg     import Pointing
+from .kitting_routines import KittingRoutines
 
 #*********************************************************************
 #  class HMIRoutines                                                 *
@@ -45,17 +46,29 @@ from aist_routines     import KittingRoutines
 class HMIRoutines(KittingRoutines):
     """ Implements HMI routines for aist robot system.
     """
-    def __init__(self, name):
+    def __init__(self, name: str):
         super().__init__(name)
 
         self._sweep                   = SweepTask(self)
         self._request_help            = RequestHelpTask(self)
         self._error_recovery_by_sweep = ErrorRecoveryBySweepTask(self)
-        self._attempt_bin.server.register_error_handler(
+        self.attempt_bin_task.server.register_error_handler(
             'pick', self.error_recovery_by_sweep)
 
     @property
-    def sweep_parameters(self):
+    def sweep_task(self)-> SweepTask:
+        return self._sweep
+
+    @property
+    def request_help_task(self)-> RequestHelpTask:
+        return self._request_help
+
+    @property
+    def error_recovery_by_sweep_task(self)-> ErrorRecoveryBySweepTask:
+        return self._error_recovery_by_sweep
+
+    @property
+    def sweep_parameters(self)-> dict:
         return self.settings['sweep_parameters']
 
     # Interactive stuffs
@@ -117,7 +130,8 @@ class HMIRoutines(KittingRoutines):
         self.sweep(robot_name, pose, part_id, timeout_sec=0.0)
         self.go_to_named_pose(self._robot_name, 'home')
 
-    def sweep(self, robot_name, pose, part_id, *, timeout_sec=None):
+    def sweep(self, robot_name: str, pose: PoseStamped, part_id: str,
+              *, timeout_sec: float|None=None):
         """ Sweep the specified part along Y-axis of the specified pose.
 
         Args:
@@ -141,7 +155,7 @@ class HMIRoutines(KittingRoutines):
                                      timeout_sec=timeout_sec)
 
     # Request help stuffs
-    def request_help_bin(self, robot_name, bin_id):
+    def request_help_bin(self, robot_name: str, bin_id: str):
         """ Request help for the object in the specified bin.
         Search graspability points from the specified bin and request help
         for the one with the highest score.
@@ -168,17 +182,17 @@ class HMIRoutines(KittingRoutines):
         pose = PoseStamped(header=result.graspabilities.poses.header,
                            pose=result.graspabilities.poses.poses[0])
 
-        self.request_help(robot_name, pose, part_id,
+        self.request_help(robot_name, pose, bin_id,
                           'Please_specify_sweep_direction.', timeout_sec=0.0)
 
-    def request_help(self, robot_name, pose, part_id, message,
-                     *, timeout_sec=None):
+    def request_help(self, robot_name: str, pose: PoseStamped, bin_id: str,
+                     message: str, *, timeout_sec: float|None=None):
         """ Request help for the specified part.
 
         Args:
           robot_name:  Robot name.
           pose:        Pose of the pick point where the error occured.
-          part_id:     ID of part.
+          bin_id:      ID of bin from which a part to be picked.
           message:     Message sent to the remote operator.
           timeout_sec: Timeout time waiting for the result. Seconds to wait,
             if positive. Wait forever, if `None`.
@@ -186,15 +200,20 @@ class HMIRoutines(KittingRoutines):
         Returns:
           Tuple of GoalStatus and result of sweeping motion.
         """
-        return self._request_help.send_goal(robot_name, pose, part_id, message,
+        return self._request_help.send_goal(robot_name, pose, bin_id, message,
                                             timeout_sec=timeout_sec)
 
-    def error_recovery_by_sweep(self, goal, stage, pose):
+    def error_recovery_by_sweep(self, goal, processed_poses: list[PoseStamped],
+                                stage: str):
         if stage != 'pick/verify':
             return False
 
         part_id = self.bin_props[goal.bin_id]['part_id']
         status, result = self._error_recovery_by_sweep \
-                             .send_goal(goal.robot_name, pose, part_id,
-                                        'Pick_failed!')
-        return status == GoalStatus.STATUS_SUCCEEDED
+                             .send_goal(goal.robot_name, processed_poses[-1],
+                                        part_id, 'Pick_failed!')
+        if status is not GoalStatus.STATUS_SUCCEEDED:
+            return False
+        if result.pointing_state is Pointing.SWEEP_RES:
+            processed_poses.clear()
+        return True

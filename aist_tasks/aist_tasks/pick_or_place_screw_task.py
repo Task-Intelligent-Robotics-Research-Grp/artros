@@ -33,12 +33,15 @@
 #
 # Author: Toshio Ueshiba
 #
-from rclpy.node                  import Node
-from rclpy.callback_groups       import MutuallyExclusiveCallbackGroup
-from action_msgs.msg             import GoalStatus
-from task_wrappers.action_server import ActionServer
-from task_wrappers.action_client import GroupedSimpleActionClient
-from aist_msgs.action            import PickOrPlaceScrew
+from rclpy.callback_groups         import MutuallyExclusiveCallbackGroup
+from action_msgs.msg               import GoalStatus
+from aist_msgs.action              import PickOrPlaceScrew
+from task_wrappers                 import (ActionServer,
+                                           GroupedSimpleActionClient)
+from aist_collision_object_manager import decompose_link_name
+
+from rclpy.node                    import Node
+from rclpy.action.server           import ServerGoalHandle
 
 #*********************************************************************
 #  class PickOrPlaceScrewTaskClient                                  *
@@ -49,9 +52,14 @@ class PickOrPlaceScrewTaskClient(GroupedSimpleActionClient):
                          callback_group=MutuallyExclusiveCallbackGroup(),
                          group_field='robot_name')
 
-    def send_goal(self, robot_name, screw_type, *, timeout_sec=0.0):
-        return super().send_goal(PickOrPlaceScrew.Goal(robot_name=robot_name,
-                                                      screw_type=screw_type),
+    def send_goal(self, robot_name: str, screw_type: str,
+                  max_attempts: int, offset_step: float,
+                  *, timeout_sec: float|None=0.0):
+        return super().send_goal(PickOrPlaceScrew.Goal(
+                                     robot_name=robot_name,
+                                     screw_type=screw_type,
+                                     max_attempts=max_attempts,
+                                     offset_step=offset_step),
                                  feedback_callback=self.stage_feedback_cb,
                                  timeout_sec=timeout_sec)
 
@@ -59,71 +67,86 @@ class PickOrPlaceScrewTaskClient(GroupedSimpleActionClient):
 #  class PickOrPlaceScrewTaskServer                                  *
 #*********************************************************************
 class PickOrPlaceScrewTaskServer(ActionServer):
-    def __init__(self, node, server_ns='pick_or_place_screw'):
+    def __init__(self, node: Node, server_ns: str='pick_or_place_screw'):
         super().__init__(node, PickOrPlaceScrew, server_ns, self._execute_cb,
                          callback_group=MutuallyExclusiveCallbackGroup(),
                          group_field='robot_name')
 
-    def _execute_cb(self, goal_handle):
+    def _execute_cb(self, goal_handle: ServerGoalHandle):
         if goal_handle.request.screw_type:
             return self._pick_screw(goal_handle)
         else:
             return self._place_screw(goal_handle)
 
-    def _pick_screw(self, goal_handle):
-        request              = goal_handle.request
-        node                 = self.node
-        tool_name            = 'screw_tool_' + request.screw_type[-2:]
-        pick_or_place_cancel = lambda: node.pick_or_place_cancel_goal(
-                                           request.robot_name)
+    def _pick_screw(self, goal_handle: ServerGoalHandle):
+        goal                      = goal_handle.request
+        node                      = self.node
+        tool_name                 = 'screw_tool_' + goal.screw_type[-2:]
+        cancel_pick_or_place      = lambda: node.pick_or_place.cancel_goal(
+                                                goal.robot_name)
+        cancel_pick_or_place_tool = lambda: node.pick_or_place_tool \
+                                                .cancel_goal(goal.robot_name)
 
-        if node.gripper(request.robot_name).name != tool_name:
+        if node.gripper(goal.robot_name).name != tool_name:
             # [1] 'pick_tool' stage: Pick screw tool for requested screw type.
             with ActionServer.Stage(self, goal_handle, 'pick_tool',
-                                    pick_or_place_cancel) as stage:
-                status, result = node.pick_tool(request.robot_name, tool_name)
+                                    cancel_pick_or_place_tool) as stage:
+                status, result = node.pick_tool(goal.robot_name, tool_name)
                 if status is GoalStatus.STATUS_ABORTED:
                     raise ActionServer.Error('Failed to pick tool!',
                                              stage=stage.extend_name(
                                                        result.stage))
 
-        # [2] 'pick_screw' stage: Place current tool.
+        # [2] 'pick_screw' stage: Pick screw from the feeder.
         with ActionServer.Stage(self, goal_handle, 'pick_screw',
-                                pick_or_place_cancel) as stage:
-            screw_id = node._get_screw_id(request.screw_type)
-            status, result = node.pick_at_frame(request.robot_name, screw_id,
-                                                screw_id + '/head')
+                                cancel_pick_or_place) as stage:
+            screw_id = node._get_screw_id(goal.screw_type)
+            status, result = self._attempt_pick(goal, screw_id)
             if status is GoalStatus.STATUS_ABORTED:
                 raise ActionServer.Error('Failed to pick screw!',
                                          stage=stage.extend_name(result.stage))
+            node._generate_screw(goal.screw_type)
 
         # [Final] Goal succeeded.
         goal_handle.succeed()
         return PickOrPlaceScrew.Result(stage='', screw_id=screw_id)
 
-    def _place_screw(self, goal_handle):
-        request              = goal_handle.request
+    def _attempt_pick(self, goal, screw_id: str):
+        for i in range(goal.max_attempts):
+            offset = (i//2 + 1 if i%2 else -i//2) * goal.offset_step
+            status, result = self.node.pick_at_frame(goal.robot_name, screw_id,
+                                                     screw_id + '/head',
+                                                     offset=(offset, 0.0, 0.0))
+            if status is GoalStatus.STATUS_SUCCEEDED or \
+               result.stage != 'verify':
+                return status, result
+        raise ActionServer.Error('Failed to pick screw after %d attempts!'
+                                 % goal.max_attempts,
+                                 stage=result.stage)
+
+    def _place_screw(self, goal_handle: ServerGoalHandle):
+        goal                 = goal_handle.request
         node                 = self.node
         screw_tip_link       = next(filter(lambda frame_id:
                                            frame_id.startswith('screw_m') and
                                            frame_id.endswith('/tip_link'),
                                            node.candidate_eef_links(
-                                               request.robot_name)),
+                                               goal.robot_name)),
                                     None)
-        pick_or_place_cancel = lambda: node.pick_or_place_cancel_goal(
-                                           request.robot_name)
+        cancel_pick_or_place = lambda: node.pick_or_place.cancel_goal(
+                                           goal.robot_name)
 
         if screw_tip_link is None:
             raise ActionServer.Error('No screw grasped!', stage='')
 
-        screw_id    = node._get_object_id(screw_tip_link)
+        screw_id    = decompose_link_name(screw_tip_link)[0]
         screw_type  = screw_id.rsplit('_', 1)[0]
         feeder_name = 'screw_feeder_' + screw_type[-2:]
 
         # [1] 'place_screw' stage:
         with ActionServer.Stage(self, goal_handle, 'place_screw',
-                                pick_or_place_cancel) as stage:
-            status, result = node.place_at_frame(request.robot_name, screw_id,
+                                cancel_pick_or_place) as stage:
+            status, result = node.place_at_frame(goal.robot_name, screw_id,
                                                  feeder_name + '_inlet_link',
                                                  eef_link=screw_tip_link)
             if status == GoalStatus.STATUS_ABORTED:
@@ -139,7 +162,7 @@ class PickOrPlaceScrewTaskServer(ActionServer):
 #  class PickOrPlaceScrewTask                                           *
 #************************************************************************
 class PickOrPlaceScrewTask(PickOrPlaceScrewTaskClient):
-    def __init__(self, node, server_ns='pick_or_place_screw'):
+    def __init__(self, node: Node, server_ns: str='pick_or_place_screw'):
         super().__init__(node, server_ns)
         self._server = PickOrPlaceScrewTaskServer(node, server_ns)
         self.wait_for_server()
