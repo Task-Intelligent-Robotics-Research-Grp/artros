@@ -35,16 +35,9 @@
 //
 #pragma once
 
-#include <memory>
-#include <string>
-#include <vector>
-
 #include <filters/filter_base.hpp>
-#include <geometry_msgs/msg/wrench_stamped.hpp>
-
-//#include <aist_utility/butterworth_lpf.hpp>
-#include <control_toolbox/filter_traits.hpp>
-#include <aist_filters/butterworth_filter_parameters.hpp>
+#include <aist_utility/butterworth_lpf.hpp>
+#include <aist_filters/filter_traits.hpp>
 
 namespace aist_filters
 {
@@ -52,82 +45,73 @@ template <class T>
 class ButterworthFilter : public filters::FilterBase<T>
 {
   private:
-    template <class T_>
-    static T_           _element(T_)                                    ;
-    template <class T_>
-    static T_           _element(std::vector<T_>)                       ;
-    static double       _element(geometry_msgs::msg::WrenchStamped)     ;
+    using super    = filters::FilterBase<T>;
 
-    using element_t	= decltype(_element(std::declval<T>()));
-    using traits_t      = control_toolbox::FilterTraits<T>;
-    using storage_t     = typename traits_t::StorageType;
-    using lpf_t         = aist_utility::butterworth_lpf<element_t, storage_t>;
+    template <class T_>
+    static T_      _element(T_)                                         ;
+    template <class T_>
+    static T_      _element(std::vector<T_>)                            ;
+    static double  _element(geometry_msgs::msg::WrenchStamped)          ;
+
+    using element_t = decltype(_element(std::declval<T>()));
+    using traits_t  = FilterTraits<T>;
+    using storage_t = typename traits_t::StorageType;
+    using lpf_t     = aist_utility::ButterworthLPF<element_t, storage_t>;
 
   public:
     bool        configure()                                     override;
     bool        update(const T& data_in, T& data_out)           override;
 
   private:
-    std::shared_ptr<rclcpp::Logger>                     logger_;
-    std::shared_ptr<low_pass_filter::ParamListener>     parameter_handler_;
-    butterworth_filter::Params                          parameters_;
-    std::shared_ptr<lpf_t>                              lpf_;
+    std::unique_ptr<lpf_t>      lpf_;
 };
 
 template <class T> bool
 ButterworthFilter<T>::configure()
 {
-    logger_.reset(new rclcpp::Logger(this->logging_interface_->get_logger()
-                                     .get_child(this->filter_name_)));
+    double      sampling_frequency, cutoff_frequency;
+    size_t      half_order;
 
-  // Initialize the parameters once
-    if (!parameter_handler_)
+    if (!super::getParam("sampling_frequency", sampling_frequency))
     {
-        try
-        {
-            parameter_handler_ = std::make_shared<low_pass_filter::ParamListener>(
-                this->params_interface_, this->param_prefix_);
-        }
-        catch (const std::exception & ex)
-        {
-            RCLCPP_ERROR((*logger_),
-                         "Butterworth filter cannot be configured: %s (type : %s)", ex.what(),
-                typeid(ex).name());
-            parameter_handler_.reset();
-            return false;
-        }
-        catch (...)
-        {
-            RCLCPP_ERROR((*logger_), "Caught unknown exception while configuring Butterworth filter");
-            parameter_handler_.reset();
-            return false;
-        }
+        RCLCPP_ERROR(super::logging_interface_->get_logger(),
+                     "ButterworthFilter did not find param sampling_frequency");
+        return false;
     }
-    parameters_ = parameter_handler_->get_params();
-    lpf_ = std::make_shared<lpf_t>(
-               parameters_.cutoff_frequency/parameters_.sampling_frequency,
-               parameters_.half_order);
+    if (!super::getParam("cutoff_frequency", cutoff_frequency))
+    {
+        RCLCPP_ERROR(super::logging_interface_->get_logger(),
+                     "ButterworthFilter did not find param cutoff_frequency");
+        return false;
+    }
+    if (!super::getParam("half_order", half_order))
+    {
+        RCLCPP_ERROR(super::logging_interface_->get_logger(),
+                     "ButterworthFilter did not find param half_order");
+        return false;
+    }
 
-    return lpf_->configure();
+    lpf_ = std::make_unique<lpf_t>(half_order,
+                                   cutoff_frequency/sampling_frequency);
+
+    return true;
 }
 
 template <class T> bool
 ButterworthFilter<T>::update(const T& data_in, T& data_out)
 {
-    if (!this->configured_ || !lpf_ || !lpf_->is_configured())
+    if (!super::configured_ || !lpf_)
     {
-        throw std::runtime_error("Filter is not configured");
+        RCLCPP_ERROR(super::logging_interface_->get_logger(),
+                     "Filter is not configured");
+        return false;
     }
 
-  // Update internal parameters if required
-    if (parameter_handler_->is_old(parameters_))
-    {
-        parameters_ = parameter_handler_->get_params();
-        lpf_->set_params(
-            parameters_.sampling_frequency, parameters_.damping_frequency, parameters_.damping_intensity);
-    }
+    storage_t   storage_in;
+    traits_t::assign(storage_in, data_in);
+    traits_t::assign(data_out, lpf_->filter(storage_in));
 
-    return lpf_->update(data_in, data_out);
+    return true;
 }
 
 }  // namespace aist_filters

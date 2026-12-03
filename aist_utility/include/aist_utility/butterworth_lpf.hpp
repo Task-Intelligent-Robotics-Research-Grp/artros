@@ -74,7 +74,7 @@ class ButterworthLPF
     void	initialize(size_t half_order, element_type cutoff)
 		{
                     constexpr element_type      pi = element_type(M_PI);
-                    
+
 		    _cutoff = cutoff;
 
 		    _A.resize(half_order);
@@ -116,7 +116,8 @@ class ButterworthLPF
 		    for (size_t k = 0; k < _A.size(); ++k)
 		    {
 			_y0[k] = _d1[k]*_y1[k] + _d2[k]*_y2[k] + x;
-			x      = _A[k]*(_y0[k] + 2*_y1[k] + _y2[k]);
+			x      = _A[k]*(_y0[k] + element_type(2)*_y1[k] +
+                                        _y2[k]);
 			_y2[k] = _y1[k];
 			_y1[k] = _y0[k];
 		    }

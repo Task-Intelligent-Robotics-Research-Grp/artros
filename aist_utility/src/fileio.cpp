@@ -38,9 +38,11 @@
  *  \author	Toshio Ueshiba
  */
 #include <filesystem>
+#include <cstdlib>
 #include <vector>
 #include <stdexcept>
 #include <aist_utility/fileio.hpp>
+#include <iostream>
 
 namespace aist_utility
 {
@@ -64,7 +66,25 @@ filepath_from_url(const std::string& url)
     if (tokens[0] == "package:")
         path = ament_index_cpp::get_package_share_directory(tokens[2]);
     else if (tokens[0] == "file:")
+    {
         path = "/";
+
+        if (tokens[2] == "~")
+        {
+            const auto  home = std::getenv("HOME");
+            if (!home)
+                throw std::runtime_error("cannot get path to home directory:"
+                                         + url);
+            std::string home_dir(home);
+            size_t      pos = 0;
+            for (size_t epos;
+                 (epos = home_dir.find_first_of('/', pos)) !=
+                     std::string::npos;
+                 pos = epos + 1)
+                path /= home_dir.substr(pos, epos - pos);
+            path /= home_dir.substr(pos);
+        }
+    }
     else
         throw std::runtime_error("unknown URL scheme[" + tokens[0] + ']');
 
