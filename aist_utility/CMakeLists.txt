@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.20)
 project(aist_utility)
 
 if(NOT CMAKE_C_STANDARD)
@@ -21,11 +21,10 @@ find_package(PkgConfig)
 pkg_check_modules(YAML-CPP REQUIRED yaml-cpp)
 pkg_check_modules(LIBTIFF REQUIRED libtiff-4)
 find_package(OpenCV REQUIRED)
+find_package(Eigen3 REQUIRED)
 
 include_directories(
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-  $<INSTALL_INTERFACE:include>
 )
 
 ########################################
@@ -40,11 +39,11 @@ ament_auto_add_library(
     src/rply/rply.c
 )
 
-ament_target_dependencies(
+target_link_libraries(
   ${PROJECT_NAME}
-    YAML-CPP
-    LIBTIFF
-    OpenCV
+    ${YAML-CPP_LIBRARIES}
+    ${LIBTIFF_LIBRARIES}
+    ${OpenCV_LIBRARIES}
 )
 
 #############
@@ -72,16 +71,16 @@ rclcpp_components_register_node(
 #################
 #  capture_pcd  #
 #################
-ament_auto_add_library(
-  capture_pcd SHARED
-    src/capture_pcd.cpp
-)
+# ament_auto_add_library(
+#   capture_pcd SHARED
+#     src/capture_pcd.cpp
+# )
 
-rclcpp_components_register_node(
-  capture_pcd
-    PLUGIN "${PROJECT_NAME}::PCDCapturer"
-    EXECUTABLE capture_pcd_node
-)
+# rclcpp_components_register_node(
+#   capture_pcd
+#     PLUGIN "${PROJECT_NAME}::PCDCapturer"
+#     EXECUTABLE capture_pcd_node
+# )
 
 ##########################
 #  butterworth_lpf_test  #

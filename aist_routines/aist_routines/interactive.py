@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-#
 # Software License Agreement (BSD License)
 #
 # Copyright (c) 2021, National Institute of Advanced Industrial Science and Technology (AIST)
@@ -36,54 +34,59 @@
 # Author: Toshio Ueshiba
 #
 import rclpy, sys, threading
-from rclpy.executors    import MultiThreadedExecutor
-from aist_routines.base import AISTBaseRoutines
+from rclpy.executors import MultiThreadedExecutor
 
-######################################################################
-#  class InteractiveRoutines                                         #
-######################################################################
-class InteractiveRoutines(AISTBaseRoutines):
-    def __init__(self, name):
-        super().__init__(name)
-        self.get_logger().info('started')
 
-        cli_thread = threading.Thread(target=self.interactive)
-        cli_thread.daemon = True
-        cli_thread.start()
+def _command_line_interface(node):
+    node.cmdloop()
+    node.destroy_node()
+    rclpy.shutdown()
 
-    def interactive(self):
-        if self.com and 'initial_object_config' in self.settings:
-            self._initialize_collision_objects(
-                self.settings['initial_object_config'])
-
-        arm_name = self.group_names[0]
-        axis       = 'Y'
-        speed      = 1.0
-
-        # Reset pose
-        self.go_to_named_pose(arm_name, "home")
-        self.print_help_messages()
-
-        while rclpy.ok():
-            current_pose = self.get_current_pose(arm_name)
-            prompt = '{:>5}:{}({})@{}>> ' \
-                   .format(axis,
-                           self.format_pose(current_pose),
-                           speed, arm_name)
-            key = input(prompt)
-            arm_name, axis, speed = super().interactive(key, arm_name,
-                                                        axis, speed)
-
-######################################################################
-#  global functions                                                  #
-######################################################################
-def main():
+def _main(name: str, routines):
     rclpy.init(args=sys.argv)
+    node = routines(name)
 
-    node = InteractiveRoutines('interactive')
+    threading.Thread(target=lambda: _command_line_interface(node),
+                     daemon=True).start()
+
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     executor.spin()
 
-if __name__ == '__main__':
-    main()
+#*********************************************************************
+#  entry points                                                      *
+#*********************************************************************
+def base():
+    from .base_routines import BaseRoutines
+
+    _main('base', BaseRoutines)
+
+def assembly():
+    from .assembly_routines import AssemblyRoutines
+
+    _main('assembly', AssemblyRoutines)
+
+def kitting():
+    from .kitting_routines import KittingRoutines
+
+    _main('kitting', KittingRoutines)
+
+def hmi_demo():
+    from .hmi_routines import HMIRoutines
+
+    _main('hmi_demo', HMIRoutines)
+
+def handeye_calibration():
+    from aist_handeye_calibration import HandEyeCalibrationRoutines
+
+    _main('handeye_calibration', HandEyeCalibrationRoutines)
+
+def camera_calibration():
+    from aist_camera_calibration import CameraCalibrationRoutines
+
+    _main('camera_calibration', CameraCalibrationRoutines)
+
+def plane_calibration():
+    from aist_camera_calibration import PlaneCalibrationRoutines
+
+    _main('plane_calibration', PlaneCalibrationRoutines)

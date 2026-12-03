@@ -135,6 +135,7 @@ class SuctionToolController : public rclcpp::Node
     goal_handle_p<suction_tool_command_t>	_current_goal_handle;
     std::mutex					_current_goal_mtx;
     rclcpp::Time				_start_time;
+    rclcpp::Time				_timeout_time;
 };
 
 SuctionToolController::SuctionToolController(
@@ -171,7 +172,7 @@ SuctionToolController::SuctionToolController(
      _set_io_clnt(create_client<set_io_t>(_driver_ns + "/set_io",
 					  rclcpp::ServicesQoS(), _set_io_cbg)),
      _command_srv(rclcpp_action::create_server<suction_tool_command_t>(
-		      this, "~/command",
+		      this, "~/gripper_cmd",
 		      std::bind(&SuctionToolController::goal_cb, this,
 				std::placeholders::_1, std::placeholders::_2),
 		      std::bind(&SuctionToolController::cancel_cb, this,
@@ -181,7 +182,8 @@ SuctionToolController::SuctionToolController(
 				std::placeholders::_1))),
      _current_goal_handle(nullptr),
      _current_goal_mtx(),
-     _start_time(now())
+     _start_time(now()),
+     _timeout_time(now())
 {
     RCLCPP_INFO_STREAM(get_logger(), "controller started: driver_ns="
 		       << _driver_ns << ", in_port=" << _in_port
@@ -196,8 +198,7 @@ SuctionToolController::goal_cb(const goal_uuid_t&,
 {
     RCLCPP_INFO_STREAM(get_logger(),
 		       "goal ACCEPTED: suck=" << std::boolalpha << goal->suck
-		       << ", min_period="
-		       << rclcpp::Duration(goal->min_period).seconds());
+		       << ", min_period=" << goal->min_period);
     return goal_response_t::ACCEPT_AND_EXECUTE;
 }
 
@@ -239,6 +240,11 @@ SuctionToolController::handle_accepted_cb(
 
     _current_goal_handle = goal_handle;
     _start_time		 = now();
+    _timeout_time        = (_current_goal_handle->get_goal()->timeout > 0.0 ?
+                            _start_time
+                            + std::chrono::duration<double>(
+                                _current_goal_handle->get_goal()->timeout) :
+                            rclcpp::Time::max(RCL_ROS_TIME));
 }
 
 void
@@ -295,6 +301,7 @@ SuctionToolController::io_states_cb(msg_p<io_states_t> states)
   // Check if the current goal is requested to be canceled.
     if (_current_goal_handle->is_canceling())
     {
+        set_out_port(_suck_port, false);        // If sucking, stop it.
 	set_out_port(_blow_port, false);	// If blowing, stop it.
 
 	auto	result = std::make_unique<suction_tool_command_t::Result>();
@@ -313,7 +320,8 @@ SuctionToolController::io_states_cb(msg_p<io_states_t> states)
   // If the situation where the actual state coincides with the desired one
   // continues for the specified period, make the current goal succeeded.
     if (current_time >=
-	_start_time + _current_goal_handle->get_goal()->min_period)
+	_start_time + std::chrono::duration<double>(_current_goal_handle
+                                                    ->get_goal()->min_period))
     {
 	set_out_port(_blow_port, false);	// If blowing, stop it.
 
@@ -325,6 +333,19 @@ SuctionToolController::io_states_cb(msg_p<io_states_t> states)
 	RCLCPP_INFO_STREAM(get_logger(), "goal SUCCEEDED["
 			   << (_suctioned ? "suctioned" : "not suctioned")
 			   << ']');
+	return;
+    }
+    else if (current_time >= _timeout_time)
+    {
+        set_out_port(_suck_port, false);        // If sucking, stop it.
+	set_out_port(_blow_port, false);	// If blowing, stop it.
+
+	auto	result = std::make_unique<suction_tool_command_t::Result>();
+	result->suctioned = _suctioned;
+	_current_goal_handle->abort(std::move(result));
+	_current_goal_handle = nullptr;
+
+	RCLCPP_ERROR_STREAM(get_logger(), "goal ABORTED[timeout expired]");
 	return;
     }
 

@@ -1,0 +1,29 @@
+repositories:
+  ddynamic_reconfigure2:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/ddynamic_reconfigure2
+    version: develop
+  task_wrappers:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/task_wrappers
+    version: develop
+  moveit_commander_ros2:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/moveit_commander_ros2
+    version: devel-aist
+  aist_robotiq:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/aist_robotiq
+    version: develop
+  realsense-ros:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/realsense-ros
+    version: ros2-sr300-ok
+  dynamixel_workbench_controllers:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/dynamixel_workbench_controllers
+    version: devel-aist
+  rqt_reconfigure:
+    type: git
+    url: https://github.com/Task-Intelligent-Robotics-Research-Grp/rqt_reconfigure
+    version: devel-aist

@@ -1,19 +1,21 @@
-from launch                            import LaunchDescription
-from launch.actions                    import OpaqueFunction
-from launch.substitutions              import (LaunchConfiguration,
-                                               PathJoinSubstitution)
-from launch_ros.actions                import Node
-from launch_ros.substitutions          import FindPackageShare
-from moveit_configs_utils              import MoveItConfigsBuilder
-from launch_ros.parameter_descriptions import ParameterFile
-from aist_bringup.launch_common        import declare_launch_arguments
+from launch                     import LaunchDescription
+from launch.actions             import OpaqueFunction
+from launch.substitutions       import (LaunchConfiguration,
+                                        PathJoinSubstitution,
+                                        IfElseSubstitution)
+from launch_ros.actions         import Node
+from launch_ros.substitutions   import FindPackageShare
+from aist_bringup.launch_common import declare_launch_arguments
 
 
 launch_arguments = [
     {
-        'name':        'name',
-        'default':     'interactive',
-        'description': 'Name of the client'
+        'name':        'task',
+        'default':     'base',
+        'description': 'Name of the client',
+        'choices':     ['base', 'assembly', 'kitting', 'hmi_demo',
+                        'handeye_calibration',
+                        'camera_calibration', 'plane_calibration']
     },
     {
         'name':        'config',
@@ -21,10 +23,10 @@ launch_arguments = [
         'description': 'Name of the hardware configuration'
     },
     {
-        'name':        'param_file',
+        'name':        'settings_file',
         'default':     PathJoinSubstitution([
                            FindPackageShare('aist_routines'), 'config',
-                           [LaunchConfiguration('name'), '.yaml']]),
+                           [LaunchConfiguration('config'), '.yaml']]),
         'description': 'Name of the hardware configuration'
     },
     {
@@ -33,32 +35,37 @@ launch_arguments = [
         'description': 'Use simulation time if true',
         'choices':     ['true', 'false', 'True', 'False']
     },
+    {
+        'name':        'debug',
+        'default':     'false',
+        'description': 'Supress opening another terminal window if true',
+        'choices':     ['true', 'false', 'True', 'False']
+    },
 ]
 
 def launch_setup(context):
-    return [Node(name=LaunchConfiguration('name'),
-                 package='aist_routines',
-                 executable='interactive',
-                 # parameters=[
-                 #     moveit_configs.to_dict(),
-                 #     {'robot_name':
-                 #      [LaunchConfiguration('config'), '_base_scene'],
-                 #      'moveit_config_package':
-                 #      [LaunchConfiguration('config'), '_moveit_config']},
-                 #     # set_configurable_parameters(param_args)
-                 # ],
-                 parameters=[
-                     ParameterFile(LaunchConfiguration('param_file'),
-                                   allow_substs=True),
-                     {'config_file':
-                      PathJoinSubstitution([
-                          FindPackageShare('aist_bringup'), 'config',
-                          [LaunchConfiguration('config'), '.yaml']]),
-                      'use_sim_time': LaunchConfiguration('sim'),
-                     }
-                 ],
-                 prefix=['xterm -fn 7x14 -sb -geometry 80x60 -e'],
-                 output='screen')]
+    return [
+        Node(name=LaunchConfiguration('task'),
+             package='aist_routines',
+             executable=LaunchConfiguration('task'),
+             parameters=[
+                 LaunchConfiguration('settings_file'),
+                 {
+                     'config_file':
+                     PathJoinSubstitution([
+                         FindPackageShare('aist_bringup'), 'config',
+                         [LaunchConfiguration('config'), '.yaml']]),
+                     'use_sim_time': LaunchConfiguration('sim'),
+                 }
+             ],
+             prefix=[
+                 IfElseSubstitution(
+                     LaunchConfiguration('debug'),
+                     if_value='',
+                     else_value='gnome-terminal --tab --wait --active --')
+             ],
+             output='screen')
+    ]
 
 def generate_launch_description():
     return LaunchDescription(declare_launch_arguments(launch_arguments) + \

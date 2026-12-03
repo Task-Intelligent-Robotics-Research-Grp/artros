@@ -29,13 +29,6 @@ launch_arguments = [
         'description': 'Launch rviz2 if true',
         'choices':     ['true', 'false', 'True', 'False']
     },
-    {
-        'name':        'rviz_config_file',
-        'default':     PathJoinSubstitution([FindPackageShare('aist_bringup'),
-                                             'config',
-                                             [LaunchConfiguration('config'),
-                                              '.rviz']])
-    }
 ]
 
 def launch_setup(context):
@@ -49,13 +42,19 @@ def launch_setup(context):
             condition=IfCondition(LaunchConfiguration('sim'))),
         IncludeLaunchDescription(
             PathJoinSubstitution([FindPackageShare('aist_bringup'), 'launch',
-                                  'real_drivers.launch.py']),
+                                  'extra_drivers.launch.py']),
             condition=UnlessCondition(LaunchConfiguration('sim'))),
         IncludeLaunchDescription(
             PathJoinSubstitution(
                 [FindPackageShare([LaunchConfiguration('config'),
                                    '_moveit_config']),
                  'launch', 'move_group.launch.py'])),
+        IncludeLaunchDescription(
+            PathJoinSubstitution(
+                [FindPackageShare([LaunchConfiguration('config'),
+                                   '_moveit_config']),
+                 'launch', 'moveit_rviz.launch.py']),
+            condition=IfCondition(LaunchConfiguration('vis'))),
     ]
 
 def generate_launch_description():

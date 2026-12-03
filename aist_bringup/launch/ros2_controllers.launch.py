@@ -64,15 +64,6 @@ def launch_setup(context):
 
     # Setup actions executed after robot_description topic being available.
     actions = [
-        Node(package='joint_state_publisher',
-             executable='joint_state_publisher',
-             parameters=[
-                 {'rate':         50, #LaunchConfiguration('update_rate'),
-                  'use_sim_time': LaunchConfiguration('sim'),
-                  'source_list':  [robot_name + '/joint_states' \
-                                   for robot_name in config['arms']]}
-             ],
-             output='screen'),
         GroupAction(
             actions=[
                 Node(package='ros_gz_sim',
@@ -141,14 +132,35 @@ def launch_setup(context):
                                            allow_substs=True),
                          ],
                          remappings=[
+                             ('joint_states', '/joint_states'),
+                             ('force_torque_sensor_broadcaster/wrench',
+                              'ft_sensor_wrench'),
                              ('motion_control_handle/target_frame',
                               'target_frame'),
+
+                             # cartesian_compliance_controller
                              ('cartesian_compliance_controller/ft_sensor_wrench',
-                              'force_torque_sensor_broadcaster/wrench'),
-                             ('cartesian_compliance_controller/target_wrench',
-                              'target_wrench'),
+                              'ft_sensor_wrench'),
                              ('cartesian_compliance_controller/target_frame',
                               'target_frame'),
+                             ('cartesian_compliance_controller/target_wrench',
+                              'target_wrench'),
+                             ('cartesian_compliance_controller/current_pose',
+                              'current_pose'),
+
+                             # cartesian_force_controller
+                             ('cartesian_force_controller/ft_sensor_wrench',
+                              'ft_sensor_wrench'),
+                             ('cartesian_force_controller/target_wrench',
+                              'target_wrench'),
+                             ('cartesian_force_controller/current_pose',
+                              'current_pose'),
+
+                             # cartesian_motion_controller
+                             ('cartesian_motion_controller/target_frame',
+                              'target_frame'),
+                             ('cartesian_motion_controller/current_pose',
+                              'current_pose'),
                          ],
                          output='screen',
                          condition=UnlessCondition(

@@ -1,49 +1,42 @@
 from launch                     import LaunchDescription
-from launch.actions             import IncludeLaunchDescription, OpaqueFunction
-from launch.substitutions       import (LaunchConfiguration,
+from launch.actions             import (IncludeLaunchDescription,
+                                        OpaqueFunction, GroupAction)
+from launch.substitutions       import (LaunchConfiguration, ThisLaunchFileDir,
                                         PathJoinSubstitution)
 from launch_ros.substitutions   import FindPackageShare
+from launch_ros.actions         import PushROSNamespace
 from aist_bringup.launch_common import declare_launch_arguments
 
 
 launch_arguments = [
     {
-        'name':        'config',
-        'default':     'aist',
-        'description': 'Name of the hardware configuration'
-    },
-    {
-        'name':        'param_file',
-        'default':     PathJoinSubstitution([
-                           FindPackageShare('aist_routines'), 'config',
-                           [LaunchConfiguration('config'), '.yaml']]),
-        'description': 'abolute path to YAML file for configuring cameras'
-    },
-    {
-        'name':        'log_level',
-        'default':     'info',
-        'description': 'debug log level',
-        'choices':     ['debug', 'info', 'warn', 'error', 'fatal']
-    },
-    {
-        'name':        'output',
-        'default':     'screen',
-        'description': 'pipe node output',
-        'choices':     ['screen', 'log', 'both']
+        'name':        'robot_names',
+        'default':     'a_bot,b_bot',
+        'description': 'list of robot names'
     },
 ]
 
 def launch_setup(context):
-    return [
+    actions = [
         IncludeLaunchDescription(
-            PathJoinSubstitution(
-                [FindPackageShare('aist_bringup'), 'launch',
-                 'cameras.launch.py'])),
-        IncludeLaunchDescription(
-            PathJoinSubstitution(
-                [FindPackageShare('aist_collision_object_manager'),
-                 'launch', 'launch.py'])),
+            PathJoinSubstitution([ThisLaunchFileDir(), 'base.launch.py']))
     ]
+    for robot_name in LaunchConfiguration('robot_names').perform(context) \
+                                                        .split(','):
+        actions.append(
+            GroupAction(
+                actions=[
+                    PushROSNamespace(robot_name),
+                    IncludeLaunchDescription(
+                        PathJoinSubstitution(
+                            [FindPackageShare('cuda_feature_tracker_3d'),
+                             'launch', 'launch.py']),
+                        launch_arguments=[
+                            ('robot_name',  robot_name),
+                            ('camera_type', 'RealsenseCamera'),
+                        ]),
+                ]))
+    return actions
 
 def generate_launch_description():
     return LaunchDescription(declare_launch_arguments(launch_arguments) + \

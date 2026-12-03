@@ -7,17 +7,19 @@ from launch_ros.actions         import Node, LoadComposableNodes
 from launch_ros.substitutions   import FindPackageShare
 from launch_ros.descriptions    import ComposableNode
 from aist_bringup.launch_common import (declare_launch_arguments,
-                                        get_camera_props)
+                                        get_device_props)
 
 launch_arguments = [
     {
         'name':        'camera_name',
-        'default':     'live_camera',
+        # 'default':     'live_camera',
+        'default':     'a_motioncam',
         'description': 'name of the camera'
     },
     {
         'name':        'camera_type',
-        'default':     'USBCamera',
+        # 'default':     'USBCamera',
+        'default':     'PhoXiAreaCamera',
         'description': 'type of the camera'
     },
     {
@@ -54,7 +56,7 @@ launch_arguments = [
 
 
 def launch_setup(context):
-    camera_props = get_camera_props(LaunchConfiguration('camera_type') \
+    camera_props = get_device_props(LaunchConfiguration('camera_type') \
                                     .perform(context))
     return [
         Node(name=LaunchConfiguration('container'),
@@ -82,7 +84,8 @@ def launch_setup(context):
                     remappings=[
                         ('camera_info',
                          [LaunchConfiguration('camera_name'), '/',
-                          camera_props['cinfo_topic']])],
+                          camera_props['cinfo_topic']])
+                    ],
                     extra_arguments=[{'use_intra_process_comms': True}])
             ]),
     ]

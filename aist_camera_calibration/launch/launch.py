@@ -3,7 +3,8 @@ from launch.actions             import (SetLaunchConfiguration,
                                         IncludeLaunchDescription,
                                         OpaqueFunction)
 from launch.substitutions       import (LaunchConfiguration,
-                                        PathJoinSubstitution)
+                                        PathJoinSubstitution,
+                                        IfElseSubstitution)
 from launch.conditions          import UnlessCondition
 from launch_ros.actions         import Node, LoadComposableNodes
 from launch_ros.substitutions   import FindPackageShare
@@ -55,6 +56,12 @@ launch_arguments = [
         'description': 'Use simulation time if true',
         'choices':     ['true', 'false', 'True', 'False']
     },
+    {
+        'name':        'debug',
+        'default':     'false',
+        'description': 'Supress opening another terminal window if true',
+        'choices':     ['true', 'false', 'True', 'False']
+    },
 ]
 
 
@@ -87,9 +94,9 @@ def launch_setup(context):
                 ('detector_name', 'multi_detector'),
                 ('camera_type',   camera_type),
             ]),
-        Node(name='run_calibration',
-             package='aist_camera_calibration',
-             executable='run_calibration.py',
+        Node(name='camera_calibration',
+             package='aist_routines',
+             executable='camera_calibration',
              parameters=[
                  LaunchConfiguration('param_file'),
                  {'config_file':
@@ -98,7 +105,12 @@ def launch_setup(context):
                       [LaunchConfiguration('config'), '.yaml']]),
                   'use_sim_time': LaunchConfiguration('sim')}
              ],
-             prefix=['xterm -fn 7x14 -sb -geometry 80x60 -e'],
+             prefix=[
+                 IfElseSubstitution(
+                     LaunchConfiguration('debug'),
+                     if_value='',
+                     else_value='gnome-terminal --tab --wait --active --')
+             ],
              output=LaunchConfiguration('output'),
              arguments=['--ros-args', '--log-level',
                         LaunchConfiguration('log_level')])
