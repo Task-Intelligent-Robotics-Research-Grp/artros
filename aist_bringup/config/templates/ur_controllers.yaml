@@ -94,7 +94,7 @@
         - torque.y
         - torque.z
       frame_id: $(var arm_name)_tool0
-      topic_name: ft_data
+      topic_name: wrench
       sensor_filter_chain:
         filter1:
           # name: low_pass_filter
