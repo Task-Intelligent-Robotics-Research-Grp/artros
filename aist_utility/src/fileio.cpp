@@ -58,7 +58,7 @@ filepath_from_url(const std::string& url)
 	tokens.push_back(url.substr(pos));
 
     if (tokens.size() < 3 || tokens[1] != "")
-	throw std::runtime_error("illegal URL: " + url);
+	throw std::runtime_error("illegal URL[" + url + ']');
 
     std::filesystem::path	path;
     if (tokens[0] == "package:")
@@ -66,7 +66,7 @@ filepath_from_url(const std::string& url)
     else if (tokens[0] == "file:")
         path = "/";
     else
-        throw std::runtime_error("unknown URL scheme: " + tokens[0]);
+        throw std::runtime_error("unknown URL scheme[" + tokens[0] + ']');
 
     for (size_t n = 3; n < tokens.size(); ++n)
 	path /= tokens[n];

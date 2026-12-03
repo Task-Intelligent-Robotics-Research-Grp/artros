@@ -1110,11 +1110,13 @@ class BaseRoutines(Node, Cmd):
         Returns:
           bool: `True`, if successfully switched. `False`, if failure.
         """
-        motion_control_handle = next(filter(lambda c:
-                                            c.name == 'motion_control_handle',
-                                            self.list_controllers(robot_name)),
-                                     None)
+        motion_control_handle \
+            = next(filter(lambda c: c.type == 'cartesian_controller_handles/MotionControlHandle',
+                          self._list_controllers_srvs[robot_name].call(
+                              ListControllers.Request()).controller),
+                   None)
         if motion_control_handle is None:
+            self.get_logger().error('motion_control_handle not found')
             return False
 
         req = SwitchController.Request()
@@ -1129,9 +1131,9 @@ class BaseRoutines(Node, Cmd):
             req.activate_controllers   = [motion_control_handle.name]
             req.deactivate_controllers = []
             message = 'activated ' + motion_control_handle.name
-        req.strictness = SwitchController.Request.STRICT
-        req.start_asap = True
-        req.timeout    = Duration(seconds=1).to_msg()
+        req.strictness    = SwitchController.Request.STRICT
+        req.activate_asap = True
+        req.timeout       = Duration(seconds=1).to_msg()
         res = self._switch_controller_srvs[robot_name].call(req)
         time.sleep(0.5)
         if res and res.ok:
