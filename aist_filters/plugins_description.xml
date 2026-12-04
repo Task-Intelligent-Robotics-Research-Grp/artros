@@ -1,5 +1,5 @@
 <class_libraries>
-  <library path="aist_filters">
+  <library path="aist_filters_plugins">
     <class name="aist_filters/ButterworthFilterFloat"
 	   type="aist_filters::ButterworthFilter&lt;float&gt;"
 	   base_class_type="filters::FilterBase&lt;float&gt;">
