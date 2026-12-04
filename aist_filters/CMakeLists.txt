@@ -32,7 +32,8 @@ ament_auto_add_library(
   ${PROJECT_NAME} SHARED
     src/butterworth_filter.cpp)
 
-pluginlib_export_plugin_description_file(${PROJECT_NAME} ${PROJECT_NAME}.xml)
+pluginlib_export_plugin_description_file(
+  ${PROJECT_NAME} ${PROJECT_NAME}_description.xml)
 
 ##########
 #  Test  #
