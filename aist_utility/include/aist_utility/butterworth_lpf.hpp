@@ -110,7 +110,7 @@ class ButterworthLPF
 		    return _cutoff;
 		}
 
-    value_type	filter(value_type x) const
+    value_type&	filter(value_type& x) const
 		{
 		  // 2次フィルタをカスケード接続
 		    for (size_t k = 0; k < _A.size(); ++k)
@@ -122,14 +122,14 @@ class ButterworthLPF
 			_y1[k] = _y0[k];
 		    }
 
-		    return x;
-		}
+                    return x;
+                }
 
     void	reset(const value_type& x)
 		{
 		    for (size_t k = 0; k < _A.size(); ++k)
 			_y1[k] = _y2[k] = (1/(1 - _d1[k] - _d2[k]))*x;
-		}
+                }
 
   private:
     element_type			_cutoff;

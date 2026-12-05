@@ -36,8 +36,8 @@
 #pragma once
 
 #include <filters/filter_base.hpp>
-#include <aist_utility/butterworth_lpf.hpp>
 #include <aist_filters/filter_traits.hpp>
+#include <aist_utility/butterworth_lpf.hpp>
 
 namespace aist_filters
 {
@@ -45,7 +45,7 @@ template <class T>
 class ButterworthFilter : public filters::FilterBase<T>
 {
   private:
-    using super    = filters::FilterBase<T>;
+    using super = filters::FilterBase<T>;
 
     template <class T_>
     static T_      _element(T_)                                         ;
@@ -64,6 +64,7 @@ class ButterworthFilter : public filters::FilterBase<T>
 
   private:
     std::unique_ptr<lpf_t>      lpf_;
+    storage_t                   x_;     // internal storage for previous output
 };
 
 template <class T> bool
@@ -91,8 +92,12 @@ ButterworthFilter<T>::configure()
         return false;
     }
 
+  // Create a filter instance.
     lpf_ = std::make_unique<lpf_t>(half_order,
                                    cutoff_frequency/sampling_frequency);
+
+  // Set NaN to the internal storage, which means no values are yet output.
+    traits_t::initialize(x_);
 
     return true;
 }
@@ -107,11 +112,24 @@ ButterworthFilter<T>::update(const T& data_in, T& data_out)
         return false;
     }
 
-    storage_t   storage_in;
-    traits_t::assign(storage_in, data_in);
-    traits_t::assign(data_out, lpf_->filter(storage_in));
+  // Check if any values have been output in the past.
+    if (traits_t::is_nan(x_) || traits_t::is_empty(x_))
+    {
+        if (!traits_t::is_finite(data_in))
+            return false;
+
+        traits_t::assign(x_, data_in);  // Copy the input to internal storage
+        lpf_->reset(x_);                // Reset internal state of the filter
+    }
+    else
+    {
+        traits_t::validate_input(data_in, x_, data_out);
+        traits_t::assign(x_, data_in);  // Copy the input to internal storage
+    }
+
+    lpf_->filter(x_);                   // Apply filter to the internal storage
+    traits_t::assign(data_out, x_);     // Copy back internal storage to output
 
     return true;
 }
-
 }  // namespace aist_filters

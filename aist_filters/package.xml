@@ -18,8 +18,8 @@
   <depend>rclcpp</depend>
   <depend>geometry_msgs</depend>
   <depend>filters</depend>
-  <depend>aist_utility</depend>
   <depend>eigen</depend>
+  <depend>aist_utility</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_cppcheck</test_depend>
