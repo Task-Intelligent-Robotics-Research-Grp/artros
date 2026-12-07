@@ -14,6 +14,7 @@
   <buildtool_depend>eigen3_cmake_module</buildtool_depend>
   <buildtool_export_depend>eigen3_cmake_module</buildtool_export_depend>
 
+  <depend>generate_parameter_library</depend>
   <depend>pluginlib</depend>
   <depend>rclcpp</depend>
   <depend>geometry_msgs</depend>
