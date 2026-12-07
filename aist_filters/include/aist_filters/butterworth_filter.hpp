@@ -70,7 +70,7 @@ class ButterworthFilter : public filters::FilterBase<T>
 template <class T> bool
 ButterworthFilter<T>::configure()
 {
-    double      sampling_frequency, cutoff_frequency;
+    int         sampling_frequency, cutoff_frequency;
     size_t      half_order;
 
     if (!super::getParam("sampling_frequency", sampling_frequency))
@@ -92,12 +92,13 @@ ButterworthFilter<T>::configure()
         return false;
     }
     RCLCPP_INFO(super::logging_interface_->get_logger(),
-                "sampling_frequency=%f, cutoff_frequency=%f, half_order=%ld",
+                "sampling_frequency=%d, cutoff_frequency=%d, half_order=%ld",
                 sampling_frequency, cutoff_frequency, half_order);
 
   // Create a filter instance.
     lpf_ = std::make_unique<lpf_t>(half_order,
-                                   cutoff_frequency/sampling_frequency);
+                                   element_t(cutoff_frequency)/
+                                   element_t(sampling_frequency));
 
   // Set NaN to the internal storage, which means no values are yet output.
     traits_t::initialize(x_);

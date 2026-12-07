@@ -9,8 +9,8 @@ arms:
       - joint_state_broadcaster
     real_consistent_controllers:
       - force_torque_sensor_broadcaster
-      - io_and_status_controller
       - speed_scaling_state_broadcaster
+      - io_and_status_controller
       - tcp_pose_broadcaster
       - ur_configuration_controller
     inactive_controllers:
