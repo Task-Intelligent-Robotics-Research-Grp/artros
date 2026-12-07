@@ -50,6 +50,7 @@ from tf2_ros.transform_listener    import TransformListener
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 from std_msgs.msg                  import Header
 from rcl_interfaces.msg            import ParameterValue
+from std_srvs.srv                  import Trigger
 from geometry_msgs.msg             import (PoseStamped, Pose, PoseArray,
                                            PointStamped, Point, Quaternion,
                                            Vector3Stamped, Vector3)
@@ -153,6 +154,13 @@ class BaseRoutines(Node, Cmd):
             = {name: self.create_client(
                          SwitchController,
                          name + '/controller_manager/switch_controller',
+                         callback_group=self._service_cbg)
+               for name in config['arms']}
+
+        self._zero_ftsensor_srvs \
+            = {name: self.create_client(
+                         Trigger,
+                         name + '/io_and_status_controller/zero_ftsensor',
                          callback_group=self._service_cbg)
                for name in config['arms']}
 
@@ -1141,6 +1149,18 @@ class BaseRoutines(Node, Cmd):
             return True
         else:
             self.get_logger().error('Failed to %s' % message)
+            return False
+
+    def ftsensor_reset_bias(self, robot_name: str)-> bool:
+        req = Trigger.Request()
+        res = self._zero_ftsensor_srvs[robot_name].call(req)
+        if res and res.success:
+            self.get_logger().info('Succesfully reset ftsensor of robot[%s]'
+                                   % robot_name)
+            return True
+        else:
+            self.get_logger().error('Failed to reset ftsensor of robot[%s]'
+                                    % robot_name)
             return False
 
     #
