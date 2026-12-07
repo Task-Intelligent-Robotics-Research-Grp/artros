@@ -25,22 +25,12 @@ find_package(eigen3_cmake_module REQUIRED)
 ###########
 include_directories(
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-#  ${EIGEN3_INCLUDE_DIRS}
+  ${EIGEN3_INCLUDE_DIRS}
 )
 
-generate_parameter_library(
-  ${PROJECT_NAME}_parameters
-    src/${PROJECT_NAME}_parameters.yaml
-)
-  
 ament_auto_add_library(
   ${PROJECT_NAME}_plugins SHARED
     src/butterworth_filter.cpp
-)
-
-target_link_libraries(
-  ${PROJECT_NAME}_plugins
-    ${PROJECT_NAME}_parameters
 )
 
 pluginlib_export_plugin_description_file(filters plugins_description.xml)

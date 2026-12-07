@@ -91,6 +91,9 @@ ButterworthFilter<T>::configure()
                      "ButterworthFilter did not find param half_order");
         return false;
     }
+    RCLCPP_INFO(super::logging_interface_->get_logger(),
+                "sampling_frequency=%f, cutoff_frequency=%f, half_order=%ld",
+                sampling_frequency, cutoff_frequency, half_order);
 
   // Create a filter instance.
     lpf_ = std::make_unique<lpf_t>(half_order,

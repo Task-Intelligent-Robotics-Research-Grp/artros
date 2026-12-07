@@ -42,9 +42,18 @@
 
 #include <cmath>
 #include <vector>
+#include <stdexcept>
 
 namespace aist_utility
 {
+template <class T> std::ostream&
+operator <<(std::ostream& out, const std::vector<T>& v)
+{
+    for (const auto& x : v)
+        out << ' ' << x;
+    return out;
+}
+    
 /*!
   Butterworth low-pass filter of even order
   \param S	type of coefficients
@@ -73,7 +82,10 @@ class ButterworthLPF
 
     void	initialize(size_t half_order, element_type cutoff)
 		{
-                    constexpr element_type      pi = element_type(M_PI);
+                    constexpr auto      pi = element_type(M_PI);
+
+                    if (cutoff <= element_type(0))
+                        throw std::invalid_argument("ButterworthLPF::initialize(): non-positive cutoff value!");
 
 		    _cutoff = cutoff;
 

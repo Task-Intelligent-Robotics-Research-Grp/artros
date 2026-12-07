@@ -107,7 +107,7 @@
           type: aist_filters/ButterworthFilterWrench
           params:
             sampling_frequency: 500.0
-            cutoff_frequencey:   50.0
+            cutoff_frequency:    50.0
             half_order:           2
 
   joint_trajectory_controller:
