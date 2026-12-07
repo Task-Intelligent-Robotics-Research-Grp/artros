@@ -2,6 +2,6 @@ b_bot:
   kinematics_solver: quik_ik/QuikIkPlugin
   kinematics_solver_search_resolution: 0.01
   kinematics_solver_timeout: 0.01
-  dh_epsilon: 0.001
-  dh_beta: 10000.0
+  dh_epsilon: 0.01
+  dh_beta: 1000.0
   algorithm: ALGORITHM_QUIK

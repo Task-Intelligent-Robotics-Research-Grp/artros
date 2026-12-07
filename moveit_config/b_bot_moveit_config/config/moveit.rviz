@@ -9,7 +9,7 @@ Panels:
         - /TF1/Frames1
         - /a_motioncam1/Topic1
       Splitter Ratio: 0.4684210419654846
-    Tree Height: 333
+    Tree Height: 353
   - Class: rviz_common/Help
     Name: Help
   - Class: rviz_common/Views
@@ -74,10 +74,6 @@ Visualization Manager:
             Show Axes: false
             Show Trail: false
             Value: true
-          a_motioncam_reference:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
           a_motioncam_sensor:
             Alpha: 1
             Show Axes: false
@@ -99,35 +95,7 @@ Visualization Manager:
             Alpha: 1
             Show Axes: false
             Show Trail: false
-          b_bot_camera_color_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
           b_bot_camera_color_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_depth_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_depth_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra1_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra1_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra2_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra2_optical_frame:
             Alpha: 1
             Show Axes: false
             Show Trail: false
@@ -641,6 +609,10 @@ Visualization Manager:
             Show Trail: false
             Value: true
           ground:
+            Alpha: 1
+            Show Axes: false
+            Show Trail: false
+          live_camera_optical_frame:
             Alpha: 1
             Show Axes: false
             Show Trail: false
@@ -1064,10 +1036,6 @@ Visualization Manager:
             Show Axes: false
             Show Trail: false
             Value: true
-          a_motioncam_reference:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
           a_motioncam_sensor:
             Alpha: 1
             Show Axes: false
@@ -1089,35 +1057,7 @@ Visualization Manager:
             Alpha: 1
             Show Axes: false
             Show Trail: false
-          b_bot_camera_color_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
           b_bot_camera_color_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_depth_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_depth_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra1_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra1_optical_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra2_frame:
-            Alpha: 1
-            Show Axes: false
-            Show Trail: false
-          b_bot_camera_infra2_optical_frame:
             Alpha: 1
             Show Axes: false
             Show Trail: false
@@ -1631,6 +1571,10 @@ Visualization Manager:
             Show Trail: false
             Value: true
           ground:
+            Alpha: 1
+            Show Axes: false
+            Show Trail: false
+          live_camera_optical_frame:
             Alpha: 1
             Show Axes: false
             Show Trail: false
@@ -2078,13 +2022,13 @@ Visualization Manager:
       Value: true
     - Class: rviz_default_plugins/InteractiveMarkers
       Enable Transparency: true
-      Enabled: false
+      Enabled: true
       Interactive Markers Namespace: /b_bot/motion_control_handle
       Name: b_bot_handle
       Show Axes: false
       Show Descriptions: true
       Show Visual Aids: false
-      Value: false
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
@@ -2136,7 +2080,7 @@ Window Geometry:
     collapsed: false
   MotionPlanning - Trajectory Slider:
     collapsed: false
-  QMainWindow State: 000000ff00000000fd00000001000000000000023c0000041bfc0200000006fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004100fffffffc0000003d000001a70000019a0100001cfa000000000100000002fb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e00670100000000ffffffff000001ee00fffffffb000000100044006900730070006c0061007900730100000000000002b40000015600fffffffb0000000800480065006c0070000000029a0000006e0000006e00fffffffb0000000a0056006900650077007300000002fd000000b5000000a400fffffffb000000160061005f006d006f00740069006f006e00630061006d01000001ea000001790000001600fffffffb000000180062005f0062006f0074005f00630061006d0065007200610100000369000000ef0000001600ffffff000004db0000041b00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  QMainWindow State: 000000ff00000000fd00000001000000000000023c00000417fc0200000006fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004400fffffffc0000003f000001c0000001b50100001efa000000010100000002fb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e00670100000000ffffffff000001ee00fffffffb000000100044006900730070006c0061007900730100000000000002b40000015600fffffffb0000000800480065006c0070000000029a0000006e0000006f00fffffffb0000000a0056006900650077007300000002fd000000b5000000a900fffffffb000000160061005f006d006f00740069006f006e00630061006d0100000205000001670000001700fffffffb000000180062005f0062006f0074005f00630061006d0065007200610100000372000000e40000001700ffffff000004db0000041700000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
   Width: 1821

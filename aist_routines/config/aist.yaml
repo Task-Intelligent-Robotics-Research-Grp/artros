@@ -48,6 +48,35 @@ border_creator:
   ros__parameters:
     borders_file: package://aist_routines/config/inc/borders.yaml
 
+#####################
+#  feature_tracker  #
+#####################
+/a_bot:
+  feature_tracker:
+    ros__parameters:
+      convolver_sigma:   3.0
+      end_effector_link: a_bot_tool0
+      tracker_2d:
+        nlevels:   1
+        tolerance: 1.0-e2
+        niter_max: 150
+      tracker_3d:
+        nlevels:   1
+      template_info: package://cuda_feature_tracker_3d/config/a_bot.yaml
+
+b_bot:
+  feature_tracker:
+    ros__parameters:
+      convolver_sigma:   3.0
+      end_effector_link: b_bot_tool0
+      tracker_2d:
+        nlevels:   1
+        tolerance: 1.0-e2
+        niter_max: 150
+      tracker_3d:
+        nlevels:   1
+      template_info: package://cuda_feature_tracker_3d/config/b_bot.yaml
+
 #################
 #  CLI clients  #
 #################

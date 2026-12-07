@@ -42,9 +42,18 @@
 
 #include <cmath>
 #include <vector>
+#include <stdexcept>
 
 namespace aist_utility
 {
+template <class T> std::ostream&
+operator <<(std::ostream& out, const std::vector<T>& v)
+{
+    for (const auto& x : v)
+        out << ' ' << x;
+    return out;
+}
+    
 /*!
   Butterworth low-pass filter of even order
   \param S	type of coefficients
@@ -73,6 +82,11 @@ class ButterworthLPF
 
     void	initialize(size_t half_order, element_type cutoff)
 		{
+                    constexpr auto      pi = element_type(M_PI);
+
+                    if (cutoff <= element_type(0))
+                        throw std::invalid_argument("ButterworthLPF::initialize(): non-positive cutoff value!");
+
 		    _cutoff = cutoff;
 
 		    _A.resize(half_order);
@@ -82,13 +96,14 @@ class ButterworthLPF
 		    _y1.resize(_A.size());
 		    _y2.resize(_A.size());
 
-		    const auto	a  = std::tan(M_PI*_cutoff);
+		    const auto	a  = std::tan(pi*_cutoff);
 		    const auto	a2 = a*a;
 
 		    for (size_t k = 0; k < _A.size(); ++k)
 		    {
 			const auto	n = _A.size();
-			const auto	s = std::sin(M_PI*(2*k + 1)/(4*n));
+			const auto	s = std::sin(pi*element_type(2*k + 1)
+                                                     /element_type(4*n));
 			const auto	t = 1 + 2*a*s + a2;
 			_A[k]  = a2/t;
 			_d1[k] = 2*(1 - a2)/t;
@@ -107,25 +122,26 @@ class ButterworthLPF
 		    return _cutoff;
 		}
 
-    value_type	filter(value_type x) const
+    value_type&	filter(value_type& x) const
 		{
 		  // 2次フィルタをカスケード接続
 		    for (size_t k = 0; k < _A.size(); ++k)
 		    {
 			_y0[k] = _d1[k]*_y1[k] + _d2[k]*_y2[k] + x;
-			x      = _A[k]*(_y0[k] + 2*_y1[k] + _y2[k]);
+			x      = _A[k]*(_y0[k] + element_type(2)*_y1[k] +
+                                        _y2[k]);
 			_y2[k] = _y1[k];
 			_y1[k] = _y0[k];
 		    }
 
-		    return x;
-		}
+                    return x;
+                }
 
     void	reset(const value_type& x)
 		{
 		    for (size_t k = 0; k < _A.size(); ++k)
 			_y1[k] = _y2[k] = (1/(1 - _d1[k] - _d2[k]))*x;
-		}
+                }
 
   private:
     element_type			_cutoff;

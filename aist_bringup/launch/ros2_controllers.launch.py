@@ -133,7 +133,7 @@ def launch_setup(context):
                          ],
                          remappings=[
                              ('joint_states', '/joint_states'),
-                             ('force_torque_sensor_broadcaster/wrench',
+                             ('force_torque_sensor_broadcaster/wrench_filtered',
                               'ft_sensor_wrench'),
                              ('motion_control_handle/target_frame',
                               'target_frame'),
